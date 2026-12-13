@@ -301,13 +301,14 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                             "MixinFloodLightSaveInterval",
                             "MixinBlockTickSaveInterval",
                             "MixinSectionSaveInterval"),
-                    "only increases save concurrency and spaces lighting, random tick and extra BlockChangeSaving writes"),
+                    "only increases save concurrency and spaces lighting, block tick and random tick writes"),
             additive(
                     toggle(
                             "Correctness",
                             "BlockChangeSaving",
                             true,
                             "MixinBlockSectionSaveMarks",
+                            "MixinRandomTickSaveScope",
                             "MixinChunkGridSectionSaveOwnerV08",
                             "MixinFloodLightSaveOwnerV08"),
                     "only marks block sections dirty when their blocks change"),

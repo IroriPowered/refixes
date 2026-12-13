@@ -67,7 +67,7 @@ Hytale 0.9 includes the fixes marked **0.8 only**. The optional fixes in this se
 - `OutgoingQueueLimits` disconnects Quiche clients that stop reading the main, chunk or world map stream.
 - `ChunkSectionFences` can delay updates during a backlog.
 - `StorageOrdering` adds a second save pass when a world stops. With `DeleteOnRemove`, deletion waits for indexed storage to close, and creating or loading a world with that name waits up to 30 seconds for the deletion.
-- `ChunkSaveConcurrency` prevents memory exhaustion during exploration. Lighting updates, random block ticks such as spreading grass and extra saves from `BlockChangeSaving` can wait up to five seconds after the last save started. Normal block edits, including player placements, bypass this wait even when lighting changes in the same section. Shutdown also bypasses it. Slow disks can increase memory use during saves. With the switch off, [raise the save limit](/mod/refixes/configuration#hytale-settings-without-a-patch) if unsaved sections pile up.
+- `ChunkSaveConcurrency` prevents memory exhaustion during exploration. Lighting updates, block tick state and random tick changes such as spreading grass can wait up to five seconds after the last save started, so a crash can lose those. Every other block change, including player edits, commands, plugin edits and multi-blocks that cross into another section, bypasses this wait. Shutdown also bypasses it. Slow disks can increase memory use during saves. With the switch off, [raise the save limit](/mod/refixes/configuration#hytale-settings-without-a-patch) if unsaved sections pile up.
 - `ReadOnlyChunkUnload` loses changes on unload just like a restart. Sections return as generated even when the column stays loaded.
 
 ## Optimizations

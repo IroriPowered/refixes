@@ -5,6 +5,7 @@ import com.hypixel.hytale.server.core.universe.world.chunk.section.ChunkSection;
 import com.hypixel.hytale.server.core.universe.world.storage.component.SectionSavingSystem;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
@@ -20,7 +21,13 @@ public class MixinSectionSaveInterval {
                                     "Lcom/hypixel/hytale/server/core/universe/world/chunk/section/ChunkSection;isSaving()Z"),
             require = 1,
             allow = 1)
-    private static boolean refixes$waitBeforeSectionResave(ChunkSection section, Operation<Boolean> original) {
-        return original.call(section) || ((SaveInterval) section).refixes$savedRecently(System.nanoTime());
+    private static boolean refixes$waitBeforeSectionResave(
+            ChunkSection section,
+            Operation<Boolean> original,
+            @Local(argsOnly = true, ordinal = 0) int[] dirtySections) {
+        if (original.call(section)) return true;
+        if (!((SaveInterval) section).refixes$savedRecently(System.nanoTime())) return false;
+        dirtySections[0]++;
+        return true;
     }
 }

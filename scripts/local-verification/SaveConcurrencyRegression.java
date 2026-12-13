@@ -120,10 +120,12 @@ public final class SaveConcurrencyRegression {
                 setup(blocks.set(0, stone, RotationTuple.NONE_INDEX, FillerBlockUtil.NO_FILLER), "no direct block change");
                 return null;
             });
-            long extraUntil = world.getTick() + 15;
-            while (world.getTick() < extraUntil) Thread.sleep(10);
-            require(count(world, chunks, List.of(first), s -> s.needsSaving() && !s.isSaving()) == 1,
-                    "a direct block change should stay dirty without forcing a second immediate save");
+            long changed = System.nanoTime();
+            require(await(world, chunks, List.of(first), s -> !s.needsSaving() && !s.isSaving()) == 1,
+                    "a direct block change right after a save was still unsaved 60 seconds later");
+            long savedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - changed);
+            require(savedMs < 3000, "a direct block change right after a save took " + savedMs
+                    + " ms to save, so a crash in that window loses it");
 
             onWorld(world, () -> {
                 for (Ref<ChunkStore> ref : sections) chunks.getStore().getComponent(ref, ChunkSection.getComponentType()).markNeedsSaving();
