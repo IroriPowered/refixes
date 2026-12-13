@@ -298,8 +298,10 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                             true,
                             "MixinChunkSaveConcurrency",
                             "MixinSavableSaveInterval",
+                            "MixinFloodLightSaveInterval",
+                            "MixinBlockTickSaveInterval",
                             "MixinSectionSaveInterval"),
-                    "only lets more chunk and section saves run at once and spaces repeated saves of one section"),
+                    "only increases save concurrency and spaces lighting, random tick and extra BlockChangeSaving writes"),
             additive(
                     toggle(
                             "Correctness",

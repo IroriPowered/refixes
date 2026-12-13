@@ -93,7 +93,7 @@ def arguments():
         "apply: every active mixin merges in default and all-switches mode, with probe regressions. "
         "regressions: plain JVM tests. queue-limits: outgoing queue limits in Hyinit JVMs. "
         "ipv4-fallback: QUIC transport and wildcard binds with and without IPv6 in Hyinit JVMs. "
-        "backports: two asset boots, with the Hytale 0.9.0-pre.1 backport switches on and off, that check each "
+        "backports: two asset boots, with the pre-release backport switches on and off, that check each "
         "backported fix, run by all when --assets is given. "
         "save-concurrency: two asset boots, with default settings and with Correctness.ChunkSaveConcurrency off, that check how many "
         "dirty sections start to save while the disk is busy, run by all when --assets is given. "

@@ -228,7 +228,7 @@ Use case-sensitive prefixes under `Server/Instances`, such as `Portals/Portals_G
 | `["Portals/"]` | `["Portals/Debug_"]` | Every portal world except the debug ones |
 
 - Share `The_Deepworks` for one persistent dungeon or exclude for fresh visits.
-- `Forgotten_Temple` needs a mod or command. The temple portal opens `Forgotten_Temple_Goblins`, which has its own `InstanceKey` and ignores these lists.
+- The temple portal opens `Forgotten_Temple_Goblins`, which has its own `InstanceKey`, so Hytale already reuses one temple world and these lists do not affect it.
 - `Regions/` affects `/instances spawn` and instance blocks, not the permanent `Zone3_Taiga1` hub destination.
 - Exclude unused templates in `Defaults/`, test worlds and examples. Hytale deletes `CreativeHub` on removal.
 

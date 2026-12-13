@@ -31,11 +31,11 @@ repositories {
 
 fun hytaleServer(property: String, library: String): Any {
     val localJar = (findProperty(property) as String?)?.trim().orEmpty()
-    return if (localJar.isNotEmpty()) files(localJar) else libs.findLibrary(library).get()
+    return if (localJar.isNotEmpty()) rootProject.files(localJar) else libs.findLibrary(library).get()
 }
 
-val hytale = hytaleServer("hytaleServerJar", "hytale")
-extra["hytalePre"] = hytaleServer("hytaleServerJarPre", "hytale-pre")
+val hytale = hytaleServer("hytaleServerJar", "compileHytale")
+extra["hytalePre"] = hytaleServer("hytaleServerJarPre", "compileHytale-pre")
 
 dependencies {
     compileOnly(hytale)

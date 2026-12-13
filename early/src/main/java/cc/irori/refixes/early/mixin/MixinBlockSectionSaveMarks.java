@@ -1,6 +1,7 @@
 package cc.irori.refixes.early.mixin;
 
 import cc.irori.refixes.early.duck.BlockSectionSaveOwner;
+import cc.irori.refixes.early.duck.SaveInterval;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.BlockSection;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.ChunkSection;
 import org.spongepowered.asm.mixin.Mixin;
@@ -30,7 +31,9 @@ public abstract class MixinBlockSectionSaveMarks implements BlockSectionSaveOwne
     private void refixes$markBlockChange(
             int blockIdx, int blockId, int rotation, int filler, CallbackInfoReturnable<Boolean> cir) {
         ChunkSection owner = refixes$saveOwner;
-        if (owner != null) {
+        if (owner instanceof SaveInterval interval) {
+            interval.refixes$markBackgroundChange();
+        } else if (owner != null) {
             owner.markNeedsSaving();
         } else {
             refixes$unmarkedChange = true;

@@ -22,20 +22,25 @@ public final class VersionTableRegression {
     private static final String IF_HYTALE = "Lcc/irori/hyinit/api/IfHytale;";
     private static final HytaleLine V08 = HytaleLine.V08;
     private static final HytaleLine V09 = HytaleLine.V09;
+    private static final String RELEASE = V08.target();
+    private static final String PRE = V09.target();
+    private static final String NEXT_RELEASE = "0.8.999999";
+    private static final String NEXT_PRE = "0.9.0-pre.999999";
 
     private record Row(String version, HytaleLine set, HytaleLine nearest, RefixesMixinPlugin.Gate gate) {}
 
     private static final List<Row> DEFAULT = List.of(
             new Row("0.7.7", null, V08, RefixesMixinPlugin.Gate.DISABLED),
             new Row("0.8.0-pre.8", V08, V08, RefixesMixinPlugin.Gate.DISABLED),
-            new Row("0.8.0", V08, V08, RefixesMixinPlugin.Gate.ALL),
-            new Row("0.8.0.1", null, V08, RefixesMixinPlugin.Gate.DISABLED),
-            new Row("0.8.1", V08, V08, RefixesMixinPlugin.Gate.ALL),
-            new Row("0.8.2", V08, V08, RefixesMixinPlugin.Gate.UNCHANGED),
+            new Row(RELEASE, V08, V08, RefixesMixinPlugin.Gate.ALL),
+            new Row(RELEASE + ".1", null, V08, RefixesMixinPlugin.Gate.DISABLED),
+            new Row(NEXT_RELEASE, V08, V08, RefixesMixinPlugin.Gate.UNCHANGED),
             new Row("0.8.1-pre.1", null, V08, RefixesMixinPlugin.Gate.DISABLED),
-            new Row("0.9.0-pre.1", V09, V09, RefixesMixinPlugin.Gate.ALL),
-            new Row("0.9.0-pre.1.1", V09, V09, RefixesMixinPlugin.Gate.ALL),
-            new Row("0.9.0-pre.2", V09, V09, RefixesMixinPlugin.Gate.UNCHANGED),
+            // A pre-release before the first shipped hotfix must not use a release fingerprint as proof of support.
+            new Row(olderPre(), V09, V09, RefixesMixinPlugin.Gate.DISABLED),
+            new Row(PRE, V09, V09, RefixesMixinPlugin.Gate.ALL),
+            new Row(PRE + ".1", V09, V09, RefixesMixinPlugin.Gate.ALL),
+            new Row(NEXT_PRE, V09, V09, RefixesMixinPlugin.Gate.UNCHANGED),
             new Row("0.9.0", V09, V09, RefixesMixinPlugin.Gate.UNCHANGED),
             new Row("0.9.1", V09, V09, RefixesMixinPlugin.Gate.UNCHANGED),
             new Row("0.9.0.1", null, V09, RefixesMixinPlugin.Gate.DISABLED),
@@ -48,23 +53,24 @@ public final class VersionTableRegression {
             new Row("0.8.0-pre.8", V08, V08, RefixesMixinPlugin.Gate.OVERRIDDEN),
             new Row("0.8.0.1", null, V08, RefixesMixinPlugin.Gate.DISABLED),
             new Row("0.8.1-pre.1", null, V08, RefixesMixinPlugin.Gate.DISABLED),
-            new Row("0.9.0-pre.2", V09, V09, RefixesMixinPlugin.Gate.OVERRIDDEN),
+            new Row(olderPre(), V09, V09, RefixesMixinPlugin.Gate.OVERRIDDEN),
+            new Row(NEXT_PRE, V09, V09, RefixesMixinPlugin.Gate.OVERRIDDEN),
             new Row("0.9.0.1", null, V09, RefixesMixinPlugin.Gate.DISABLED),
             new Row("0.10.0-pre.1", V09, V09, RefixesMixinPlugin.Gate.OVERRIDDEN),
             new Row("unknown", null, V08, RefixesMixinPlugin.Gate.DISABLED));
 
     private static final List<Row> ALL_NEWER = List.of(
             new Row("0.9.0", V09, V09, RefixesMixinPlugin.Gate.UNCHANGED),
-            new Row("0.9.0-pre.3.2", V09, V09, RefixesMixinPlugin.Gate.UNCHANGED),
+            new Row(NEXT_PRE + ".2", V09, V09, RefixesMixinPlugin.Gate.UNCHANGED),
             new Row("0.8.1-pre.1", null, V08, RefixesMixinPlugin.Gate.DISABLED),
             new Row("0.10.0-pre.1", V09, V09, RefixesMixinPlugin.Gate.UNCHANGED),
             new Row("0.9.0.1", null, V09, RefixesMixinPlugin.Gate.DISABLED),
             new Row("0.8.0-pre.8", V08, V08, RefixesMixinPlugin.Gate.DISABLED));
 
     private static final List<Row> NEVER = List.of(
-            new Row("0.8.1", V08, V08, RefixesMixinPlugin.Gate.ALL),
-            new Row("0.8.2", V08, V08, RefixesMixinPlugin.Gate.DISABLED),
-            new Row("0.9.0-pre.2", V09, V09, RefixesMixinPlugin.Gate.DISABLED));
+            new Row(RELEASE, V08, V08, RefixesMixinPlugin.Gate.ALL),
+            new Row(NEXT_RELEASE, V08, V08, RefixesMixinPlugin.Gate.DISABLED),
+            new Row(NEXT_PRE, V09, V09, RefixesMixinPlugin.Gate.DISABLED));
 
     public static void main(String[] args) throws Exception {
         Set<String> ranges = ranges();
@@ -78,10 +84,10 @@ public final class VersionTableRegression {
         order("0.8.0", HytaleLine.Relation.OLDER, "0.8.0-pre.8", "0.8.0-pre.1", "0.7.7", "0.6.0-pre.13.1");
         order("0.8.0", HytaleLine.Relation.NEWER_SAME_MINOR, "0.8.1", "0.8.1-pre.1", "0.8.70");
         order("0.8.0", HytaleLine.Relation.NEWER_MINOR, "0.9.0-pre.1", "0.9.0", "1.0.0");
-        order("0.9.0-pre.1", HytaleLine.Relation.TARGET, "0.9.0-pre.1", "0.9.0-pre.1.2");
-        order("0.9.0-pre.1", HytaleLine.Relation.OLDER, "0.8.0", "0.9.0-pre.0");
-        order("0.9.0-pre.1", HytaleLine.Relation.NEWER_SAME_MINOR, "0.9.0-pre.2", "0.9.0", "0.9.1");
-        order("0.9.0-pre.1", HytaleLine.Relation.NEWER_MINOR, "0.10.0-pre.1", "1.0.0");
+        order("0.9.0-pre.1.1", HytaleLine.Relation.TARGET, "0.9.0-pre.1.1", "0.9.0-pre.1.2");
+        order("0.9.0-pre.1.1", HytaleLine.Relation.OLDER, "0.8.0", "0.9.0-pre.0", "0.9.0-pre.1");
+        order("0.9.0-pre.1.1", HytaleLine.Relation.NEWER_SAME_MINOR, "0.9.0-pre.2", "0.9.0", "0.9.1");
+        order("0.9.0-pre.1.1", HytaleLine.Relation.NEWER_MINOR, "0.10.0-pre.1", "1.0.0");
         order("0.8.0", HytaleLine.Relation.UNKNOWN, null, "unknown", "0.8", "0.8.1-beta", "0.8.99999999999", " 0.8.0");
         require(HytaleLine.minor("0.9.0-pre.1").equals("0.9"), "the minor version of 0.9.0-pre.1 is 0.9");
         System.out.println("PASS Hytale version table");
@@ -158,6 +164,12 @@ public final class VersionTableRegression {
         for (AnnotationNode annotation : annotations) {
             if (annotation.desc.equals(IF_HYTALE)) ranges.add((String) annotation.values.get(1));
         }
+    }
+
+    private static String olderPre() {
+        int separator = PRE.lastIndexOf('.');
+        String prefix = PRE.substring(0, separator);
+        return prefix.endsWith("-pre") ? prefix + ".0" : prefix;
     }
 
     private VersionTableRegression() {}

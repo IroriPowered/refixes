@@ -3,23 +3,26 @@ package local.hyinit.verify;
 import static local.hyinit.verify.RegressionRunner.require;
 
 import cc.irori.hyinit.shared.HyinitDiagnostics;
+import cc.irori.refixes.version.HytaleLine;
 import java.lang.reflect.Method;
 import java.util.List;
 
 public final class RuntimeExactVersionRegression {
 
     private record Row(String version, boolean builtFor, boolean overridable) {}
+    private static final String RELEASE = HytaleLine.V08.target();
+    private static final String PRE = HytaleLine.V09.target();
 
     private static final List<Row> ROWS = List.of(
             new Row("0.7.7", false, false),
             new Row("0.8.0-pre.8", false, true),
-            new Row("0.8.0", true, true),
-            new Row("0.8.0.1", false, false),
-            new Row("0.8.1", true, true),
-            new Row("0.8.2", false, true),
-            new Row("0.9.0-pre.1", true, true),
-            new Row("0.9.0-pre.1.1", true, true),
-            new Row("0.9.0-pre.2", false, true),
+            new Row(RELEASE, true, true),
+            new Row(RELEASE + ".1", false, false),
+            new Row("0.8.999999", false, true),
+            new Row(PRE.substring(0, PRE.indexOf("-pre.")) + "-pre.0", false, true),
+            new Row(PRE, true, true),
+            new Row(PRE + ".1", true, true),
+            new Row("0.9.0-pre.999999", false, true),
             new Row("0.9.0", false, true),
             new Row("unknown", false, false),
             new Row(null, false, false));
@@ -44,7 +47,7 @@ public final class RuntimeExactVersionRegression {
         } finally {
             HyinitLaunchState.launchedOn(launched);
         }
-        require(type.getDeclaredMethod("targets").invoke(null).equals("0.8.0 and 0.9.0-pre.1"), "targets");
+        require(type.getDeclaredMethod("targets").invoke(null).equals(RELEASE + " and " + PRE), "targets");
         System.out.println("RuntimeExactVersionRegression passed");
     }
 

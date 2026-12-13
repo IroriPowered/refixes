@@ -50,6 +50,8 @@
         "MixinChunkSaveQueueData",
         "MixinChunkSaveConcurrency",
         "MixinSavableSaveInterval",
+        "MixinFloodLightSaveInterval",
+        "MixinBlockTickSaveInterval",
         "MixinSectionSaveInterval",
         "MixinSaveCompletionChunk",
         "MixinSaveCompletionShutdown",

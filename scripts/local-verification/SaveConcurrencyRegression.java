@@ -5,12 +5,16 @@ import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.server.core.HytaleServer;
 import com.hypixel.hytale.server.core.ShutdownReason;
+import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType;
+import com.hypixel.hytale.server.core.asset.type.blocktype.config.RotationTuple;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
+import com.hypixel.hytale.server.core.universe.world.chunk.section.BlockSection;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.ChunkSection;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import com.hypixel.hytale.server.core.universe.world.storage.component.ChunkSavingSystems;
 import com.hypixel.hytale.server.core.universe.world.storage.provider.RocksDbChunkStorageProvider;
+import com.hypixel.hytale.server.core.util.FillerBlockUtil;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -109,15 +113,29 @@ public final class SaveConcurrencyRegression {
                     + " disk was busy, no more than Hytale's limit of " + vanilla + " saves at once, so a flight over new"
                     + " terrain outruns the section saves");
 
+            int stone = BlockType.getAssetMap().getIndex("Rock_Stone");
+            Ref<ChunkStore> first = sections.getFirst();
+            onWorld(world, () -> {
+                var blocks = chunks.getStore().getComponent(first, BlockSection.getComponentType());
+                setup(blocks.set(0, stone, RotationTuple.NONE_INDEX, FillerBlockUtil.NO_FILLER), "no direct block change");
+                return null;
+            });
+            long extraUntil = world.getTick() + 15;
+            while (world.getTick() < extraUntil) Thread.sleep(10);
+            require(count(world, chunks, List.of(first), s -> s.needsSaving() && !s.isSaving()) == 1,
+                    "a direct block change should stay dirty without forcing a second immediate save");
+
             onWorld(world, () -> {
                 for (Ref<ChunkStore> ref : sections) chunks.getStore().getComponent(ref, ChunkSection.getComponentType()).markNeedsSaving();
+                var blocks = chunks.getStore().getComponent(first, BlockSection.getComponentType());
+                setup(blocks.set(1, stone, RotationTuple.NONE_INDEX, FillerBlockUtil.NO_FILLER), "no second direct block change");
                 return null;
             });
             long resaveUntil = world.getTick() + 15;
             while (world.getTick() < resaveUntil) Thread.sleep(10);
             int waiting = count(world, chunks, sections, s -> s.needsSaving() && !s.isSaving());
-            require(waiting == sections.size(), (sections.size() - waiting) + " of " + sections.size() + " sections saved again"
-                    + " within 15 ticks of their last save, so a section that changes every tick is saved every tick");
+            require(waiting == 0, waiting + " sections still waiting 15 ticks after a new change;"
+                    + " Hytale's own dirty marks must bypass the resave interval");
             int later = await(world, chunks, sections, s -> !s.needsSaving() && !s.isSaving());
             require(later == sections.size(), (sections.size() - later) + " of " + sections.size()
                     + " sections changed right after a save were still unsaved 60 seconds later");

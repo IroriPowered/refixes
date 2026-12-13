@@ -132,7 +132,7 @@ Raise `Early.OutgoingQueueMaxBytes` or `Early.OutgoingQueueMaxPackets`, or use `
 | `[Refixes] Failed to apply crafting manager fix. Repeated failures are logged at most every 10 minutes` | Report the stack trace from the bench check or disable `Runtime.Correctness.CraftingManager`. |
 | `[Refixes] Could not queue the hot radius of <n> players in world <world>` or `[Refixes] Could not queue the hot radius restore of player <name> in world <world>, retrying every second` | Report the stack trace unless the world was stopping. |
 
-Slow throttler scans need no action if TPS holds. Many freezes and steps can overrun a busy tick.
+Slow throttler scans need no action if TPS holds. Many freezes and steps can overrun a busy tick. If you suspect a mod of causing lag, a [Hybox](/mod/hybox) report ranks mods by CPU time.
 
 `Per-player hot radius`, `Idle player handler`, `AI tick throttler` and `Idle world pause` retry failed periodic work on schedule. Look for `<feature> failed <n> more times since the last report, <total> in total`. Missing Hytale code stops the feature, not the world. `Runtime.Tuning.PerPlayerHotRadius` logs queue failures at most every 10 minutes.
 

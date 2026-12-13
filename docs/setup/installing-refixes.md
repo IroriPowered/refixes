@@ -18,24 +18,23 @@ Without Hyinit, a Refixes JAR in `mods` runs only the runtime features in `confi
 
 ## Compatibility
 
-One JAR covers both Hytale versions. Refixes picks the closest build at startup. See [Other server versions](#other-server-versions) for overrides.
+One JAR covers the Hytale release and pre-release listed in its `manifest.json`. Refixes picks the closest build at startup. See [Other server versions](#other-server-versions) for overrides.
 
 | Hytale version | Early patches by default |
 | --- | --- |
-| Built for 0.8.0 and 0.9.0-pre.1 | All enabled switches. |
-| Checked against 0.8.1 and 0.9.0-pre.1.1 | All enabled switches. |
-| Newer in the same minor version, such as 0.8.2 or 0.9.0-pre.2 | Only patches for unchanged code, except [exact-version switches](#exact-version-switches). |
+| Either version the JAR was built for | All enabled switches. |
+| Newer in the same minor version | Only patches for unchanged code, except [exact-version switches](#exact-version-switches). |
 | Earlier, newer minor or unreadable version | None. |
 | Pre-release of a 0.8 patch, such as 0.8.1-pre.1 | None, even with an override. |
 | Four-number release, such as 0.8.0.1 | None, even with an override. |
 
-Hotfixes count with their build, including pre-release hotfixes. From 0.9, a pre-release counts just before its release. For example, 0.9.0 and 0.9.1 are in the same minor version as 0.9.0-pre.1. A 0.10 pre-release counts as a newer minor version.
+Hotfixes count with their build, including pre-release hotfixes. From 0.9, a pre-release counts just before its release. For example, 0.9.0 and 0.9.1 are in the same minor version as 0.9.0-pre.1.1. A 0.10 pre-release counts as a newer minor version.
 
 On newer servers the log lists skipped switches and reasons. `Early mixins disabled` means none apply. Update Refixes when a build for your server is available. Check [shared world storage](/mod/refixes/configuration#compatibility) before switching versions.
 
 ## Exact-version switches
 
-These require a built-for or checked version or its hotfix:
+These require a built-for version or its hotfix:
 
 - All `Mixins.Recovery` switches.
 - Runtime features that rewrite saves: `Runtime.Recovery.UnknownBlockCleaner` and `Runtime.Compatibility.TickThrottledCleanup`. Refixes logs when it skips them.

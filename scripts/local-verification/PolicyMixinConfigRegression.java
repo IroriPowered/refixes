@@ -3,6 +3,7 @@ package local.refixes.policy;
 import static local.hyinit.verify.RegressionRunner.require;
 
 import cc.irori.hyinit.LoaderDiagnostics;
+import cc.irori.refixes.version.HytaleLine;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -58,23 +59,22 @@ public final class PolicyMixinConfigRegression {
         runInWorkingDirectory("version-dropped-line-all", "0.7.7");
         runInWorkingDirectory("version-older-08", "0.8.0-pre.7");
         runInWorkingDirectory("version-older-backports", "0.8.0-pre.7");
-        runInWorkingDirectory("version-never-backports", "0.8.2");
+        runInWorkingDirectory("version-never-backports", "0.8.999999");
         runInWorkingDirectory("version-older-allowed-unchanged", "0.8.0-pre.7");
         runInWorkingDirectory("version-older-legacy-false", "0.8.0-pre.7");
-        runInWorkingDirectory("version-accepted", "0.8.0");
-        runInWorkingDirectory("version-accepted", "0.8.1");
-        runInWorkingDirectory("version-accepted", "0.9.0-pre.1");
-        runInWorkingDirectory("version-accepted", "0.9.0-pre.1.1");
+        runInWorkingDirectory("version-accepted", HytaleLine.V08.target());
+        runInWorkingDirectory("version-accepted", HytaleLine.V09.target());
+        runInWorkingDirectory("version-accepted", HytaleLine.V09.target() + ".1");
         runInWorkingDirectory("version-newer-minor", "0.10.0");
-        runInWorkingDirectory("version-unreadable", "0.8.0.1");
+        runInWorkingDirectory("version-unreadable", HytaleLine.V08.target() + ".1");
         runInWorkingDirectory("version-newer-minor", "0.10.0-pre.1");
-        runInWorkingDirectory("version-unreadable-all", "0.8.0.1");
-        runInWorkingDirectory("version-never", "0.8.2");
-        runInWorkingDirectory("version-never-lowercase", "0.8.2");
+        runInWorkingDirectory("version-unreadable-all", HytaleLine.V08.target() + ".1");
+        runInWorkingDirectory("version-never", "0.8.999999");
+        runInWorkingDirectory("version-never-lowercase", "0.8.999999");
         runInWorkingDirectory("version-invalid-logged", "0.10.0");
         runInWorkingDirectory("version-override-new-key", "0.8.0-pre.7");
-        runInWorkingDirectory("version-override-dependency", "0.8.2");
-        runInWorkingDirectory("version-unchanged-unavailable", "0.8.2");
+        runInWorkingDirectory("version-override-dependency", "0.8.999999");
+        runInWorkingDirectory("version-unchanged-unavailable", "0.8.999999");
         runInWorkingDirectory("version-unchanged-unavailable-all", "0.10.0");
         runInWorkingDirectory("version-unchanged-newer-pre-release", "0.10.0-pre.1");
         System.out.println("PASS early mixin policy configuration regressions");
@@ -152,16 +152,16 @@ public final class PolicyMixinConfigRegression {
             case "all-disabled" -> verifyAllDisabled(config);
             case "version-accepted" -> verifyVersionAccepted(config);
             case "version-dropped-line" -> verifyVersionRejected(config, "{}",
-                    "is older than 0.8.0, the version this Refixes build was made for. Early patches apply on older"
+                    "is older than " + HytaleLine.V08.target() + ", the version this Refixes build was made for. Early patches apply on older"
                             + " versions only when OtherServerVersions is AllPatches.");
             case "version-dropped-line-all" -> verifyVersionRejected(config,
                     "{\"OtherServerVersions\":\"AllPatches\"}",
-                    "is older than 0.8.0, the version this Refixes build was made for.");
+                    "is older than " + HytaleLine.V08.target() + ", the version this Refixes build was made for.");
             case "version-older-08" -> verifyVersionRejected(config, RETIRED_ONLY,
-                    "is older than 0.8.0, the version this Refixes build was made for. Early patches apply on older"
+                    "is older than " + HytaleLine.V08.target() + ", the version this Refixes build was made for. Early patches apply on older"
                             + " versions only when OtherServerVersions is AllPatches.");
             case "version-older-backports" -> verifyBackportsKept(config,
-                    "is older than 0.8.0, the version this Refixes build was made for.");
+                    "is older than " + HytaleLine.V08.target() + ", the version this Refixes build was made for.");
             case "version-never-backports" -> verifyBackportsKept(config, "OtherServerVersions is Never.");
             case "version-older-allowed-unchanged" -> verifyVersionRejected(config,
                     "{\"OtherServerVersions\":\"AllNewerVersions\"}",
@@ -518,7 +518,7 @@ public final class PolicyMixinConfigRegression {
         String advice = log.contains("Hytale " + version + " is older than ")
                 ? "Update Hytale to a supported version."
                 : "Update Refixes for this server version.";
-        require(log.contains("Refixes supports Hytale 0.8.0 and 0.9.0-pre.1. " + advice),
+        require(log.contains("Refixes supports Hytale " + HytaleLine.V08.target() + " and " + HytaleLine.V09.target() + ". " + advice),
                 "rejection must end with \"" + advice + "\":\n" + log);
         require((boolean) Class.forName(OPTIONS).getMethod("hasMixinSelection").invoke(null), "rejection must publish an empty selection");
         Method lookup = Class.forName(OPTIONS).getMethod("isMixinEnabled", String.class);
@@ -554,7 +554,7 @@ public final class PolicyMixinConfigRegression {
         check.put("pluginId", "IroriPowered:Refixes");
         check.put("status", "compared");
         check.put("usedMembers", "checked");
-        check.put("baseline", "0.9.0-pre.1");
+        check.put("baseline", HytaleLine.V09.target());
         check.put("detail", null);
         LoaderDiagnostics.WRITER.setChangedTargets(List.of(), List.of(check));
         String version = serverVersion();
@@ -563,7 +563,7 @@ public final class PolicyMixinConfigRegression {
         String log = captured(() -> require(loadFailure(type, plugin) == null, "an unchanged newer version must not stop startup"));
         require(!log.contains("Early mixins disabled") && !log.contains("cannot compare"),
                 "AllNewerVersions must not reject Hytale " + version + ":\n" + log);
-        require(log.contains("Hytale " + version + " is newer than 0.9.0-pre.1") && log.contains("whose Hytale code is unchanged"),
+        require(log.contains("Hytale " + version + " is newer than " + HytaleLine.V09.target()) && log.contains("whose Hytale code is unchanged"),
                 "AllNewerVersions on Hytale " + version + " must apply the unchanged patches:\n" + log);
         Method lookup = Class.forName(OPTIONS).getMethod("isMixinEnabled", String.class);
         Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);

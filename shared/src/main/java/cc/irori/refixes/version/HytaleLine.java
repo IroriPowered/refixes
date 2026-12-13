@@ -1,13 +1,12 @@
 package cc.irori.refixes.version;
 
 import java.util.Arrays;
-import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public enum HytaleLine {
-    V08("0.8.0", List.of("0.8.1"), ">=0.8.0-pre.1 <0.9.0-0", 0, 8, 0, 1),
-    V09("0.9.0-pre.1", List.of("0.9.0-pre.1.1"), ">=0.9.0-0", 0, 9, 0, 0);
+    V08(BuildTargets.RELEASE, ">=0.8.0-pre.1 <0.9.0-0", 0, 8, 0, 1),
+    V09(BuildTargets.PRE_RELEASE, ">=0.9.0-0", 0, 9, 0, 0);
 
     public enum Relation {
         TARGET,
@@ -22,23 +21,20 @@ public enum HytaleLine {
     private static final int BUILD = 4;
 
     private final String target;
-    private final List<String> verified;
     private final String range;
     private final int[] first;
 
-    HytaleLine(String target, List<String> verified, String range, int... first) {
+    HytaleLine(String target, String range, int... first) {
+        if (!target.startsWith(first[0] + "." + first[1] + ".")) {
+            throw new IllegalStateException("Review the Refixes backport sets before targeting Hytale " + target);
+        }
         this.target = target;
-        this.verified = verified;
         this.range = range;
         this.first = first;
     }
 
     public String target() {
         return target;
-    }
-
-    public List<String> verified() {
-        return verified;
     }
 
     public String range() {
@@ -65,7 +61,6 @@ public enum HytaleLine {
 
     public Relation gate(String running) {
         Relation relation = relation(target, running);
-        if (relation == Relation.NEWER_SAME_MINOR && verified(running)) relation = Relation.TARGET;
         if (covers(running) || relation == Relation.OLDER) return relation;
         return Relation.UNKNOWN;
     }
@@ -87,13 +82,6 @@ public enum HytaleLine {
     public static String minor(String version) {
         int[] parsed = parse(version, true);
         return parsed == null ? version : parsed[0] + "." + parsed[1];
-    }
-
-    private boolean verified(String running) {
-        for (String version : verified) {
-            if (relation(version, running) == Relation.TARGET) return true;
-        }
-        return false;
     }
 
     private static int[] parse(String version, boolean build) {

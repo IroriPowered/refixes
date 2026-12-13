@@ -5,7 +5,10 @@ plugins {
 /* Project Properties */
 val modGroup    = project.property("mod_group")     as String
 val modVersion  = project.property("mod_version")   as String
-val hytaleServerVersion = project.property("hytale_server_range") as String
+val releaseVersion = libs.compileHytale.asProvider().get().versionConstraint.requiredVersion
+val preVersion = libs.compileHytale.pre.get().versionConstraint.requiredVersion
+val hytaleServerVersion = "=$releaseVersion || =$preVersion"
+extra["hytale_server_range"] = hytaleServerVersion
 
 allprojects {
     group = modGroup
@@ -63,26 +66,25 @@ tasks {
             into("META-INF")
         }
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        manifest.attributes("Hytale-Release" to releaseVersion, "Hytale-Pre-Release" to preVersion)
         val hyinitJar = providers.gradleProperty("hyinitJar")
-        val javaLauncher = project(":early").extensions.getByType<JavaToolchainService>()
+        val launcher = project(":early").extensions.getByType<JavaToolchainService>()
             .launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) }
-        val versions = versionCatalogs.named("libs")
-        val servers = listOf("hytale" to "fingerprintServer", "hytale-pre" to "fingerprintServerPre").map { (alias, name) ->
-            versions.findVersion(alias).get().requiredVersion to project(":early").configurations.named(name)
+        val servers = listOf(releaseVersion to "fingerprintServer", preVersion to "fingerprintServerPre").map { (version, name) ->
+            version to project(":early").configurations.named(name)
         }
         inputs.files(hyinitJar.map { listOf(it) }.orElse(listOf()))
         servers.forEach { (_, server) -> inputs.files(server) }
         doLast {
-            if (!hyinitJar.isPresent) {
-                throw GradleException("Set -PhyinitJar=<path to Hyinit-X.X.X.jar>. The fingerprint writer needs Hyinit.")
+            check(hyinitJar.isPresent) { "Set -PhyinitJar=<path to Hyinit.jar> to record Mixin fingerprints" }
+            val command = mutableListOf(launcher.get().executablePath.asFile.path, "-jar", hyinitJar.get(),
+                "--write-fingerprints", archiveFile.get().asFile.path)
+            servers.forEach { (expected, server) ->
+                val jar = server.get().singleFile
+                val actual = java.util.jar.JarFile(jar).use { it.manifest.mainAttributes.getValue("Implementation-Version") }
+                check(actual == expected) { "Expected Hytale $expected, found $actual in $jar" }
+                command += "--fingerprint-server=$actual=$jar"
             }
-            val command = mutableListOf(
-                javaLauncher.get().executablePath.asFile.path,
-                "-jar",
-                hyinitJar.get(),
-                "--write-fingerprints",
-                archiveFile.get().asFile.path)
-            servers.forEach { (version, server) -> command += "--fingerprint-server=$version=${server.get().singleFile}" }
             providers.exec { commandLine(command) }.result.get()
         }
     }

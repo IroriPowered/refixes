@@ -35,10 +35,11 @@ tasks.named<JavaCompile>(sharedPre.compileJavaTaskName) {
 
 tasks.named("classes") { dependsOn(sharedPre.classesTaskName) }
 
-val fingerprintServer: Configuration by configurations.creating
-val fingerprintServerPre: Configuration by configurations.creating
+val fingerprintServer: Configuration by configurations.creating { isTransitive = false }
+val fingerprintServerPre: Configuration by configurations.creating { isTransitive = false }
 
 dependencies {
-    fingerprintServer(libs.hytale) { isTransitive = false }
-    fingerprintServerPre(libs.hytale.pre) { isTransitive = false }
+    val localJar = providers.gradleProperty("hytaleServerJar").orNull?.trim().orEmpty()
+    fingerprintServer(if (localJar.isNotEmpty()) rootProject.files(localJar) else libs.compileHytale.asProvider())
+    fingerprintServerPre(hytalePre)
 }

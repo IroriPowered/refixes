@@ -3,6 +3,7 @@ package cc.irori.refixes.early;
 import static local.hyinit.verify.RegressionRunner.require;
 
 import cc.irori.hyinit.LoaderDiagnostics;
+import cc.irori.refixes.version.HytaleLine;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.InputStreamReader;
@@ -48,25 +49,26 @@ public final class TargetFingerprintRegression {
     }
 
     private static void verifyHyinitChanges() throws Exception {
+        String release = HytaleLine.V08.target();
         List<Map<String, Object>> targets = List.of(
-                changedTarget("cc.irori.refixes.early.mixin.MixinWorldConfig", "method", "changed", "0.8.0"),
-                changedTarget("cc.irori.refixes.early.mixin.MixinMountPlugin", "at", "missing", "0.8.0"),
+                changedTarget("cc.irori.refixes.early.mixin.MixinWorldConfig", "method", "changed", release),
+                changedTarget("cc.irori.refixes.early.mixin.MixinMountPlugin", "at", "missing", release),
                 changedTarget("cc.irori.refixes.early.mixin.MixinMountPlugin", "call", "missing", null),
-                changedTarget("cc.irori.refixes.early.mixin.MixinTickSleep", "method", "changed", "0.8.0"),
-                changedTarget("other.plugin.mixin.MixinWorldConfig", "method", "changed", "0.8.0"));
-        Map<String, List<String>> changes = hyinitChanges(targets, List.of(fingerprintCheck("compared", "checked", "0.8.0")));
+                changedTarget("cc.irori.refixes.early.mixin.MixinTickSleep", "method", "changed", release),
+                changedTarget("other.plugin.mixin.MixinWorldConfig", "method", "changed", release));
+        Map<String, List<String>> changes = hyinitChanges(targets, List.of(fingerprintCheck("compared", "checked", release)));
         require(changes.keySet().equals(Set.of("MixinWorldConfig", "MixinMountPlugin")),
                 "Hyinit changed targets must map to the selected Refixes mixins only: " + changes);
         require(changes.get("MixinMountPlugin").equals(List.of(
-                        "at com.hypixel.Target.member()V missing since Hytale 0.8.0", "call com.hypixel.Target.member()V missing")),
+                        "at com.hypixel.Target.member()V missing since Hytale " + release, "call com.hypixel.Target.member()V missing")),
                 "a Hyinit changed target must name its kind, member, status and baseline: " + changes);
-        require(hyinitChanges(List.of(), List.of(fingerprintCheck("compared", "checked", "0.8.0.1"))).isEmpty(),
+        require(hyinitChanges(List.of(), List.of(fingerprintCheck("compared", "checked", release + ".1"))).isEmpty(),
                 "a comparison against a hotfix build of the target without changes must report none");
         List<List<Map<String, Object>>> refused = List.of(
                 List.of(),
                 List.of(fingerprintCheck("compared", "checked", "0.7.7")),
-                List.of(fingerprintCheck("compared", "checked", "0.8.1")),
-                List.of(fingerprintCheck("compared", "checked", "0.9.0-pre.1")));
+                List.of(fingerprintCheck("compared", "checked", "0.8.999999")),
+                List.of(fingerprintCheck("compared", "checked", HytaleLine.V09.target())));
         for (List<Map<String, Object>> checks : refused) {
             try {
                 hyinitChanges(List.of(), checks);
