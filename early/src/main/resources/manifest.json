@@ -14,7 +14,6 @@
     "Dependencies": {},
     "OptionalDependencies": {},
     "HyinitChangedTargets": "compare",
-    "HyinitFingerprintAtTargets": true,
     "Mixins": [
         "refixes.mixins.json"
     ]

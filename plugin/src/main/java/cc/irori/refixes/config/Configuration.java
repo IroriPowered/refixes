@@ -58,7 +58,10 @@ public abstract class Configuration<C extends Configuration<?>> {
             if (value instanceof Configuration<?> child) {
                 child.collectChangedValues(path + ".", out);
             } else if (!Objects.deepEquals(value, entry.getKey().defaultValue())) {
-                out.add(path + "=" + (value instanceof Object[] array ? Arrays.toString(array) : value));
+                out.add(path + "="
+                        + (value instanceof Object[] array
+                                ? Arrays.toString(array)
+                                : value instanceof int[] ints ? Arrays.toString(ints) : value));
             }
         }
     }

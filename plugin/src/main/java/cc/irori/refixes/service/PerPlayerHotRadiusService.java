@@ -2,12 +2,12 @@ package cc.irori.refixes.service;
 
 import cc.irori.refixes.config.impl.PerPlayerHotRadiusConfig;
 import cc.irori.refixes.early.accessor.ServerViewRadiusAccess;
-import cc.irori.refixes.early.util.RefixesScheduler;
 import cc.irori.refixes.jfr.RefixesEvents;
 import cc.irori.refixes.util.Early;
 import cc.irori.refixes.util.HeapPressureMonitor;
 import cc.irori.refixes.util.Logs;
 import cc.irori.refixes.util.PlayerRadiusRevisions;
+import cc.irori.refixes.util.ServiceLoop;
 import cc.irori.refixes.util.TpsUtil;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.logger.HytaleLogger;
@@ -28,7 +28,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 public class PerPlayerHotRadiusService {
@@ -40,7 +39,7 @@ public class PerPlayerHotRadiusService {
     private static final Path VIEW_RADIUS_RESTORE_FILE =
             Paths.get("mods", "IroriPowered_Refixes", "viewradius-restore");
 
-    private ScheduledFuture<?> task;
+    private ServiceLoop task;
     private boolean registered;
     private final Map<ChunkTracker, ManagedRadius> managedRadii = new HashMap<>();
     private final Map<World, Integer> worldTargets = new HashMap<>();
@@ -95,7 +94,7 @@ public class PerPlayerHotRadiusService {
             return;
         }
         if (task != null) {
-            task.cancel(false);
+            task.cancel();
         }
         registered = true;
         if (PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.MEMORY_GUARD_ENABLED)
@@ -112,35 +111,29 @@ public class PerPlayerHotRadiusService {
 
         int interval =
                 Math.max(1000, PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.CHECK_INTERVAL_MS));
-        task = RefixesScheduler.get()
-                .scheduleAtFixedRate(
-                        () -> {
-                            try {
-                                checkAndAdjust();
-                            } catch (Exception e) {
-                                LOGGER.atSevere().withCause(e).log("Error while adjusting per-player hot radius");
-                            }
-                            try {
-                                if (initialMaxViewRadius >= 0
-                                        && PerPlayerHotRadiusConfig.get()
-                                                .getValue(PerPlayerHotRadiusConfig.MEMORY_GUARD_ENABLED)) {
-                                    recoverViewRadius();
-                                }
-                            } catch (Exception e) {
-                                LOGGER.atSevere().withCause(e).log(
-                                        "Error while recovering view radius after memory pressure");
-                            }
-                        },
-                        5000,
-                        interval,
-                        TimeUnit.MILLISECONDS);
+        task = ServiceLoop.schedule(
+                "Per-player hot radius",
+                () -> {
+                    try {
+                        checkAndAdjust();
+                    } finally {
+                        if (initialMaxViewRadius >= 0
+                                && PerPlayerHotRadiusConfig.get()
+                                        .getValue(PerPlayerHotRadiusConfig.MEMORY_GUARD_ENABLED)) {
+                            recoverViewRadius();
+                        }
+                    }
+                },
+                this::unregisterService,
+                5000,
+                interval);
         radiusGauge = RefixesEvents.gauge("PerPlayerHotRadius radius", () -> getCurrentTargetRadius());
     }
 
     public synchronized void unregisterService() {
         registered = false;
         if (task != null) {
-            task.cancel(false);
+            task.cancel();
             task = null;
         }
         if (radiusGauge != null) {
@@ -154,7 +147,7 @@ public class PerPlayerHotRadiusService {
         restoreMemoryGuard();
         restoreHotRadii();
         if (!managedRadii.isEmpty() && !HytaleServer.get().isShuttingDown()) {
-            task = RefixesScheduler.get().scheduleAtFixedRate(this::restoreHotRadii, 1, 1, TimeUnit.SECONDS);
+            task = ServiceLoop.schedule("Per-player hot radius restore", this::restoreHotRadii, null, 1000, 1000);
         }
     }
 
@@ -181,7 +174,7 @@ public class PerPlayerHotRadiusService {
             World world = reference.getStore().getExternalData().getWorld();
             managed.pendingRestore = reference;
             try {
-                world.execute(() -> {
+                world.execute(ServiceLoop.guard(task, () -> {
                     synchronized (PerPlayerHotRadiusService.this) {
                         if (managed.pendingRestore != reference) {
                             return;
@@ -207,14 +200,17 @@ public class PerPlayerHotRadiusService {
                         }
                         managedRadii.remove(tracker, managed);
                     }
-                });
+                }));
             } catch (RuntimeException e) {
                 managed.pendingRestore = null;
+                LOGGER.atWarning().atMostEvery(10, TimeUnit.MINUTES).withCause(e).log(
+                        "Could not queue the hot radius restore of player %s in world %s, retrying every second",
+                        playerRef.getUsername(), world.getName());
             }
         }
         managedRadii.keySet().retainAll(onlineTrackers);
         if (managedRadii.isEmpty() && task != null) {
-            task.cancel(false);
+            task.cancel();
             task = null;
         }
     }
@@ -318,7 +314,7 @@ public class PerPlayerHotRadiusService {
             return 0;
         }
         try {
-            world.execute(() -> {
+            world.execute(ServiceLoop.guard(task, () -> {
                 synchronized (PerPlayerHotRadiusService.this) {
                     if (!registered) {
                         return;
@@ -335,9 +331,11 @@ public class PerPlayerHotRadiusService {
                         }
                     }
                 }
-            });
+            }));
             return snapshot.size();
-        } catch (Exception ignored) {
+        } catch (RuntimeException e) {
+            LOGGER.atWarning().atMostEvery(10, TimeUnit.MINUTES).withCause(e).log(
+                    "Could not queue the hot radius of %d players in world %s", snapshot.size(), world.getName());
             return 0;
         }
     }

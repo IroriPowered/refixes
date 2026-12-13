@@ -9,20 +9,21 @@ import java.util.stream.Collectors;
 
 public final class EarlyOptions {
 
+    public static final String REQUIRED_HYINIT = "0.6.0";
+
     private static boolean available = false;
     private static final String MIXIN_SELECTION_PROPERTY = "cc.irori.refixes.early.enabledMixins";
     private static final String PATCH_COUNTERS_PROPERTY = "cc.irori.refixes.early.patchCounters";
     private static final String VERSION_GATE_PROPERTY = "cc.irori.refixes.early.versionGate";
     private static final String CHANGED_SWITCHES_PROPERTY = "cc.irori.refixes.early.changedSwitches";
     private static final String SKIPPED_SWITCHES_PROPERTY = "cc.irori.refixes.early.skippedSwitches";
+    private static final String STARTUP_NOTES_PROPERTY = "cc.irori.refixes.early.startupNotes";
 
     private record MixinSelection(String encoded, Set<String> mixins) {}
 
     private static volatile MixinSelection selection = new MixinSelection(null, Set.of());
     private static volatile OutgoingQueueLimits outgoingQueueLimits;
 
-    /* Cylinder Visibility */
-    public static final Value<Double> CYLINDER_VISIBILITY_HEIGHT_MULTIPLIER = new Value<>(2.0);
     public static final Value<Integer> MAX_SECTIONS_PER_SECOND = new Value<>(360);
     public static final Value<Integer> MAX_SECTIONS_PER_SECOND_LAN = new Value<>(1280);
     public static final Value<Integer> MAX_SECTIONS_PER_SECOND_LOCAL = new Value<>(2560);
@@ -32,16 +33,18 @@ public final class EarlyOptions {
 
     /* Shared Instances */
     public static final Value<Boolean> SHARED_INSTANCES_STORAGE_AVAILABLE = new Value<>(false);
-    public static final Value<String[]> SHARED_INSTANCES_EXCLUDED_PREFIXES = new Value<>(new String[0]);
+    public static final Value<String[]> SHARED_INSTANCES_INCLUDED_PREFIXES = new Value<>(new String[0]);
+    public static final Value<String[]> SHARED_INSTANCES_EXCLUDED_PREFIXES = new Value<>(new String[] {"Portals/"});
     public static final Value<Boolean> SHARED_INSTANCES_RESET_ON_EMPTY = new Value<>(false);
 
     /* Pathfinding */
     public static final Value<Integer> PATHFINDING_MAX_PATH_LENGTH = new Value<>(200);
-    public static final Value<Integer> PATHFINDING_OPEN_NODES_LIMIT = new Value<>(80);
-    public static final Value<Integer> PATHFINDING_TOTAL_NODES_LIMIT = new Value<>(400);
+    public static final Value<Integer> PATHFINDING_OPEN_NODES_LIMIT = new Value<>(200);
+    public static final Value<Integer> PATHFINDING_TOTAL_NODES_LIMIT = new Value<>(900);
     public static final Value<Integer> PATHFINDING_MAX_NEW_SEARCHES_PER_TICK = new Value<>(8);
     public static final Value<Integer> PATHFINDING_MAX_NODE_EXPANSIONS_PER_TICK = new Value<>(600);
     public static final Value<Integer> SHUTDOWN_SAVE_TIMEOUT_SECONDS = new Value<>(10);
+    public static final Value<String> EXTERNAL_AUTH_FILE = new Value<>("");
 
     private EarlyOptions() {}
 
@@ -75,6 +78,7 @@ public final class EarlyOptions {
         System.clearProperty(VERSION_GATE_PROPERTY);
         System.clearProperty(CHANGED_SWITCHES_PROPERTY);
         System.clearProperty(SKIPPED_SWITCHES_PROPERTY);
+        System.clearProperty(STARTUP_NOTES_PROPERTY);
         selection = new MixinSelection(null, Set.of());
     }
 
@@ -104,6 +108,16 @@ public final class EarlyOptions {
         return encoded == null || encoded.isEmpty() ? List.of() : List.of(encoded.split("\\n"));
     }
 
+    static void addStartupNote(String note) {
+        String notes = System.getProperty(STARTUP_NOTES_PROPERTY);
+        System.setProperty(STARTUP_NOTES_PROPERTY, notes == null ? note : notes + "\n" + note);
+    }
+
+    public static List<String> startupNotes() {
+        String encoded = System.getProperty(STARTUP_NOTES_PROPERTY);
+        return encoded == null || encoded.isEmpty() ? List.of() : List.of(encoded.split("\\n"));
+    }
+
     static void setPatchCounters(boolean enabled) {
         System.setProperty(PATCH_COUNTERS_PROPERTY, Boolean.toString(enabled));
     }
@@ -122,6 +136,10 @@ public final class EarlyOptions {
 
     public static int enabledMixinCount() {
         return selectedMixins().size();
+    }
+
+    public static List<String> enabledMixins() {
+        return selectedMixins().stream().sorted().toList();
     }
 
     private static Set<String> selectedMixins() {

@@ -3,6 +3,8 @@ package cc.irori.refixes.early.mixin;
 import cc.irori.refixes.early.util.Logs;
 import cc.irori.refixes.early.util.PatchCounters;
 import com.hypixel.hytale.server.core.util.thread.TickingThread;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.Arrays;
 import java.util.concurrent.locks.LockSupport;
 import org.spongepowered.asm.mixin.Mixin;
@@ -10,7 +12,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(TickingThread.class)
@@ -59,22 +60,22 @@ public class MixinTickSleep {
         refixes$tickEnd = System.nanoTime();
     }
 
-    @Redirect(
+    @WrapOperation(
             method = "run",
             at = @At(value = "INVOKE", target = "Ljava/lang/Thread;onSpinWait()V"),
             require = 1,
             allow = 1)
-    private void refixes$hybridWait() {
+    private void refixes$hybridWait(Operation<Void> original) {
         if (PatchCounters.ENABLED) PatchCounters.TICK_WAIT.countReached();
         if (refixes$tickEnd - refixes$tickStart >= tickStepNanos >> 1) {
-            Thread.onSpinWait();
+            original.call();
             return;
         }
         long guard = refixes$guard;
         long now = System.nanoTime();
         long park = refixes$tickStart + tickStepNanos - now - guard;
         if (guard < 0L || park <= 0L) {
-            Thread.onSpinWait();
+            original.call();
             return;
         }
         if (PatchCounters.ENABLED) PatchCounters.TICK_WAIT.countEffect();

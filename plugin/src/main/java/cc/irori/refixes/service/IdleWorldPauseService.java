@@ -2,27 +2,21 @@ package cc.irori.refixes.service;
 
 import cc.irori.refixes.config.impl.IdleWorldPauseConfig;
 import cc.irori.refixes.early.accessor.WorldPauseOwnerAccess;
-import cc.irori.refixes.early.util.RefixesScheduler;
 import cc.irori.refixes.jfr.RefixesEvents;
 import cc.irori.refixes.util.Early;
-import cc.irori.refixes.util.Logs;
-import com.hypixel.hytale.logger.HytaleLogger;
+import cc.irori.refixes.util.ServiceLoop;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 
 public class IdleWorldPauseService {
 
-    private static final HytaleLogger LOGGER = Logs.logger();
-
     private volatile Object owner;
     private volatile ChunkLoaderService chunkLoaderService;
-    private ScheduledFuture<?> task;
+    private ServiceLoop task;
     private AutoCloseable pausedGauge;
 
     public void setChunkLoaderService(ChunkLoaderService chunkLoaderService) {
@@ -32,18 +26,7 @@ public class IdleWorldPauseService {
     public void registerService() {
         owner = new Object();
         int interval = Math.max(1000, IdleWorldPauseConfig.get().getValue(IdleWorldPauseConfig.CHECK_INTERVAL_MS));
-        task = RefixesScheduler.get()
-                .scheduleAtFixedRate(
-                        () -> {
-                            try {
-                                execute();
-                            } catch (Exception e) {
-                                LOGGER.atSevere().withCause(e).log("Error while pausing idle worlds");
-                            }
-                        },
-                        5000,
-                        interval,
-                        TimeUnit.MILLISECONDS);
+        task = ServiceLoop.schedule("Idle world pause", this::execute, this::unregisterService, 5000, interval);
         pausedGauge = RefixesEvents.gauge("IdleWorldPause paused worlds", () -> getPausedWorldCount());
     }
 
@@ -51,7 +34,7 @@ public class IdleWorldPauseService {
         Object generation = owner;
         owner = null;
         if (task != null) {
-            task.cancel(false);
+            task.cancel();
             task = null;
         }
         if (Early.isEnabled()) Owned.restore(generation);
@@ -80,12 +63,12 @@ public class IdleWorldPauseService {
                 continue;
             }
             if (chunkLoaders != null && chunkLoaders.hasKeptChunks(world.getName())) {
-                if (generation != null) Owned.resume(world, generation);
+                if (generation != null) Owned.resume(world, generation, task);
                 continue;
             }
             if (world.isStarted() && world.getPlayerCount() == 0 && !world.isPaused()) {
                 try {
-                    world.execute(() -> {
+                    world.execute(ServiceLoop.guard(task, () -> {
                         if (generation != null
                                 && generation == owner
                                 && world.getPlayerCount() == 0
@@ -93,7 +76,7 @@ public class IdleWorldPauseService {
                             Owned.pause(world, generation);
                             RefixesEvents.action("IdleWorldPause", "paused world '" + world.getName() + "'");
                         }
-                    });
+                    }));
                 } catch (RuntimeException ignored) {
                 }
             }
@@ -114,12 +97,12 @@ public class IdleWorldPauseService {
             }
         }
 
-        private static void resume(World world, Object generation) {
+        private static void resume(World world, Object generation, ServiceLoop loop) {
             if (!(world instanceof WorldPauseOwnerAccess access)) return;
             try {
-                world.execute(() -> {
+                world.execute(ServiceLoop.guard(loop, () -> {
                     if (access.refixes$isPausedBy(generation)) access.refixes$setPaused(false, null);
-                });
+                }));
             } catch (RuntimeException ignored) {
             }
         }

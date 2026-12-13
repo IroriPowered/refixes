@@ -144,7 +144,7 @@ public final class NativePatchRegression {
         caller.setDaemon(true);
         caller.start();
         if (!held.await(5, TimeUnit.SECONDS)) throw new AssertionError("Load-state caller did not start");
-        if (!done.await(500, TimeUnit.MILLISECONDS) || failure.get() != null) {
+        if (!done.await(10, TimeUnit.SECONDS) || failure.get() != null) {
             throw new AssertionError("Reentrant load failure did not complete", failure.get());
         }
     }

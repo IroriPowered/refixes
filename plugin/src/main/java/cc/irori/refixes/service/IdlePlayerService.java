@@ -5,6 +5,7 @@ import cc.irori.refixes.early.util.RefixesScheduler;
 import cc.irori.refixes.jfr.RefixesEvents;
 import cc.irori.refixes.util.Logs;
 import cc.irori.refixes.util.PlayerRadiusRevisions;
+import cc.irori.refixes.util.ServiceLoop;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.logger.HytaleLogger;
@@ -21,7 +22,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 import org.joml.Vector3d;
@@ -39,7 +39,7 @@ public class IdlePlayerService {
     private static final float LOOK_THRESHOLD_RADIANS = 0.05f;
 
     private final Map<UUID, PlayerIdleState> playerStates = new ConcurrentHashMap<>();
-    private ScheduledFuture<?> task;
+    private ServiceLoop task;
     private boolean registered;
     private AutoCloseable idleGauge;
 
@@ -50,18 +50,8 @@ public class IdlePlayerService {
         registered = true;
         int intervalSec =
                 Math.max(5, IdlePlayerHandlerConfig.get().getValue(IdlePlayerHandlerConfig.CHECK_INTERVAL_SECONDS));
-        task = RefixesScheduler.get()
-                .scheduleAtFixedRate(
-                        () -> {
-                            try {
-                                evaluatePlayers();
-                            } catch (Exception e) {
-                                LOGGER.atSevere().withCause(e).log("Error in idle player handler");
-                            }
-                        },
-                        5000,
-                        intervalSec * 1000L,
-                        TimeUnit.MILLISECONDS);
+        task = ServiceLoop.schedule(
+                "Idle player handler", this::evaluatePlayers, this::unregisterService, 5000, intervalSec * 1000L);
         idleGauge = RefixesEvents.gauge("IdlePlayer idle", () -> getIdleCount());
         if (IdlePlayerHandlerConfig.get().getValue(IdlePlayerHandlerConfig.REDUCE_MIN_LOADED_RADIUS)) {
             LOGGER.atInfo().log(
@@ -72,7 +62,7 @@ public class IdlePlayerService {
     public synchronized void unregisterService() {
         registered = false;
         if (task != null) {
-            task.cancel(false);
+            task.cancel();
             task = null;
         }
         if (idleGauge != null) {
@@ -173,7 +163,7 @@ public class IdlePlayerService {
         state.pendingApply = true;
 
         try {
-            world.execute(() -> {
+            world.execute(ServiceLoop.guard(task, () -> {
                 synchronized (IdlePlayerService.this) {
                     try {
                         if (!registered
@@ -239,14 +229,14 @@ public class IdlePlayerService {
                         state.wasIdle = true;
                         LOGGER.atInfo().log("Applied idle settings for player %s", playerRef.getUuid());
                         APPLIED.increment();
-                    } catch (Throwable t) {
+                    } catch (RuntimeException t) {
                         LOGGER.atWarning().withCause(t).log(
                                 "Failed to apply idle settings for player %s", playerRef.getUuid());
                     } finally {
                         state.pendingApply = false;
                     }
                 }
-            });
+            }));
         } catch (RuntimeException e) {
             state.pendingApply = false;
             LOGGER.atWarning().withCause(e).log("Failed to queue idle settings for player %s", playerRef.getUuid());
@@ -265,7 +255,7 @@ public class IdlePlayerService {
         state.pendingRestore = true;
 
         try {
-            world.execute(() -> {
+            world.execute(ServiceLoop.guard(task, () -> {
                 synchronized (IdlePlayerService.this) {
                     if (getPlayerWorld(playerRef) != world) {
                         state.pendingRestore = false;
@@ -316,14 +306,14 @@ public class IdlePlayerService {
                         }
                         LOGGER.atInfo().log("Restored settings for player %s", playerRef.getUuid());
                         RESTORED.increment();
-                    } catch (Throwable t) {
+                    } catch (RuntimeException t) {
                         LOGGER.atWarning().withCause(t).log(
                                 "Failed to restore settings for player %s", playerRef.getUuid());
                     } finally {
                         state.pendingRestore = false;
                     }
                 }
-            });
+            }));
         } catch (RuntimeException e) {
             state.pendingRestore = false;
             LOGGER.atWarning().withCause(e).log(
@@ -339,7 +329,10 @@ public class IdlePlayerService {
         }
         try {
             RefixesScheduler.get().schedule(() -> restorePlayerSettings(playerRef, state), 1, TimeUnit.SECONDS);
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException e) {
+            LOGGER.atWarning().withCause(e).log(
+                    "Could not schedule the radius restore of idle player %s; it keeps the idle radii until it moves again",
+                    playerRef.getUuid());
         }
     }
 

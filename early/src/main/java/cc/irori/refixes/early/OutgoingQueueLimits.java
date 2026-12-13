@@ -7,6 +7,8 @@ public record OutgoingQueueLimits(long maxBytes, int maxPackets, long broadcastW
 
     public static final OutgoingQueueLimits DEFAULT = new OutgoingQueueLimits(67_108_864L, 65_536, 120_000L, 30_000L);
 
+    public static final long MIN_MAX_BYTES = 2_621_453L;
+
     public OutgoingQueueLimits {
         if (maxBytes < 0L)
             throw new IllegalArgumentException("Early.OutgoingQueueMaxBytes must be a non-negative integer");
@@ -26,7 +28,8 @@ public record OutgoingQueueLimits(long maxBytes, int maxPackets, long broadcastW
         if (!value.isJsonObject())
             throw new IllegalStateException("Invalid Refixes config: Early must be a JSON object");
         JsonObject early = value.getAsJsonObject();
-        long bytes = nonNegativeInteger(early, "OutgoingQueueMaxBytes", DEFAULT.maxBytes, Long.MAX_VALUE, "no limit");
+        long bytes = configuredMaxBytes(early);
+        if (bytes != 0L && bytes < MIN_MAX_BYTES) bytes = MIN_MAX_BYTES;
         int packets = (int)
                 nonNegativeInteger(early, "OutgoingQueueMaxPackets", DEFAULT.maxPackets, Integer.MAX_VALUE, "no limit");
         long broadcastWait = nonNegativeInteger(
@@ -34,6 +37,19 @@ public record OutgoingQueueLimits(long maxBytes, int maxPackets, long broadcastW
         long broadcastStall = nonNegativeInteger(
                 early, "OutgoingQueueBroadcastStallMs", DEFAULT.broadcastStallMs, Long.MAX_VALUE, "no stall check");
         return new OutgoingQueueLimits(bytes, packets, broadcastWait, broadcastStall);
+    }
+
+    public static String minimumNote(JsonObject config) {
+        JsonElement value = config.get("Early");
+        if (value == null || !value.isJsonObject()) return null;
+        long bytes = configuredMaxBytes(value.getAsJsonObject());
+        if (bytes == 0L || bytes >= MIN_MAX_BYTES) return null;
+        return "Early.OutgoingQueueMaxBytes=" + bytes + " is below one asset part, so " + MIN_MAX_BYTES
+                + " is used. A smaller limit would disconnect every joining player.";
+    }
+
+    private static long configuredMaxBytes(JsonObject early) {
+        return nonNegativeInteger(early, "OutgoingQueueMaxBytes", DEFAULT.maxBytes, Long.MAX_VALUE, "no limit");
     }
 
     private static long nonNegativeInteger(

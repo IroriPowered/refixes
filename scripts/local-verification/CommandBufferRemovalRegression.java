@@ -44,7 +44,98 @@ public final class CommandBufferRemovalRegression {
             invoke(queued, foreign, new Throwable("foreign removal"), store);
             if (!foreign.isValid()) throw new AssertionError("Queued removal removed an entity from another store");
         });
+        check(failures, CommandBufferRemovalRegression::missingComponentWarningsDoNotHoldPluginClasses);
         if (!failures.isEmpty()) throw new AssertionError(failures.toString());
+    }
+
+    public static final class GenerationMarker implements Component<Object> {
+        @Override
+        public Component<Object> clone() {
+            return new GenerationMarker();
+        }
+    }
+
+    private static final class Generation extends ClassLoader {
+        private Generation() {
+            super(CommandBufferRemovalRegression.class.getClassLoader());
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!name.equals(GenerationMarker.class.getName())) return super.loadClass(name, resolve);
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded != null) return loaded;
+                try (var input = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+                    byte[] bytes = input.readAllBytes();
+                    return defineClass(name, bytes, 0, bytes.length);
+                } catch (java.io.IOException failure) {
+                    throw new ClassNotFoundException(name, failure);
+                }
+            }
+        }
+    }
+
+    private static void missingComponentWarningsDoNotHoldPluginClasses() throws Exception {
+        java.util.concurrent.CopyOnWriteArrayList<java.util.logging.LogRecord> records =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+        com.hypixel.hytale.logger.backend.HytaleLoggerBackend.subscribe(records);
+        java.lang.ref.WeakReference<Class<?>> first;
+        try {
+            first = removeMissingTwice(new Generation());
+            removeMissingTwice(new Generation());
+        } finally {
+            com.hypixel.hytale.logger.backend.HytaleLoggerBackend.unsubscribe(records);
+        }
+        long warnings = records.stream()
+                .filter(record -> String.valueOf(record.getMessage()).contains("Ignored a queued removeComponent"))
+                .count();
+        if (warnings != 2) {
+            throw new AssertionError("Each plugin generation of a component type must warn once, saw " + warnings);
+        }
+        records.clear();
+        for (int attempt = 0; attempt < 50 && first.get() != null; attempt++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        if (first.get() != null) {
+            throw new AssertionError("A missing-component warning kept an unloaded plugin's component class reachable");
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static java.lang.ref.WeakReference<Class<?>> removeMissingTwice(ClassLoader loader) throws Exception {
+        Class<?> marker = loader.loadClass(GenerationMarker.class.getName());
+        if (marker == GenerationMarker.class) throw new AssertionError("The plugin generation reused the test class");
+        ComponentRegistry<Object> registry = new ComponentRegistry<>();
+        ComponentType<Object, Marker> present = registry.registerComponent(Marker.class, Marker::new);
+        java.util.function.Supplier<Component<Object>> create = () -> {
+            try {
+                return (Component<Object>) marker.getConstructor().newInstance();
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalStateException(failure);
+            }
+        };
+        ComponentType missing = registry.registerComponent((Class) marker, (java.util.function.Supplier) create);
+        Store<Object> store = registry.addStore(new Object(), EmptyResourceStorage.get());
+        Ref<Object> ref = store.addEntity(Archetype.of(present), AddReason.SPAWN);
+        Method queued = CommandBuffer.class.getDeclaredMethod(
+                "lambda$removeComponent$0", Ref.class, ComponentType.class, Store.class);
+        queued.setAccessible(true);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                queued.invoke(null, ref, missing, store);
+            } catch (InvocationTargetException failure) {
+                throw new AssertionError("Queued removal of a missing component threw", failure.getCause());
+            }
+        }
+        if (!ref.isValid()) throw new AssertionError("Queued removal of a missing component removed the entity");
+        java.lang.reflect.Field holders = ComponentRegistry.class.getDeclaredField("holderReferenceThread");
+        holders.setAccessible(true);
+        Thread holderThread = (Thread) holders.get(registry);
+        holderThread.interrupt();
+        holderThread.join(10_000);
+        return new java.lang.ref.WeakReference<>(marker);
     }
 
     private interface Check {

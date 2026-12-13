@@ -8,6 +8,7 @@ import com.hypixel.hytale.logger.HytaleLogger;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.chunk.heightmap.HeightmapColumn;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.BlockSection;
+import com.hypixel.hytale.server.core.universe.world.chunk.section.ChunkSection;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import java.io.IOException;
@@ -33,7 +34,7 @@ public abstract class MixinBlockSectionQuarantine {
     @Inject(
             method =
                     "preLoadChunkSectionAsync(Lcom/hypixel/hytale/server/core/universe/world/chunk/heightmap/HeightmapColumn;IIILcom/hypixel/hytale/component/Holder;Z)Lcom/hypixel/hytale/component/Holder;",
-            at = @At("HEAD"))
+            at = @At("RETURN"))
     private void refixes$labelQuarantine(
             HeightmapColumn heightmap,
             int x,
@@ -45,13 +46,14 @@ public abstract class MixinBlockSectionQuarantine {
         if (!(holder.getComponent(BlockSection.getComponentType()) instanceof QuarantinedSection section)) return;
         Path quarantined = section.refixes$takeQuarantine();
         if (quarantined == null) return;
+        holder.getComponent(ChunkSection.getComponentType()).markNeedsSaving();
         try {
             quarantined = RecoveryPolicy.label(quarantined, world.getName(), x, y, z);
         } catch (IOException | RuntimeException e) {
             refixes$LOGGER.atWarning().withCause(e).log("Could not label quarantined block section %s", quarantined);
         }
         refixes$LOGGER.atWarning().log(
-                "Corrupt block section of world '%s' at chunk %d,%d section %d was reset to empty; original data quarantined at %s",
+                "Corrupt block section of world '%s' at chunk %d,%d section %d was reset to empty and will be saved empty. Its original data was quarantined at %s",
                 world.getName(), x, z, y, quarantined);
     }
 }

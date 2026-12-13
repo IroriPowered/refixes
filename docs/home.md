@@ -1,7 +1,14 @@
+---
+title: "Home"
+order: 0
+published: true
+is_index: true
+---
+
 # Refixes
 
-Refixes adds server fixes and optional optimizations to Hytale.
+Server fixes and optional optimizations for Hytale.
 
-Start with [Installing Refixes](/mod/refixes/installing-refixes). Coming from an older version? Read the release notes on the [releases](https://github.com/IroriPowered/refixes/releases) page first.
+[Install Refixes](/mod/refixes/installing-refixes). Upgrading? Read the [release notes](https://github.com/IroriPowered/refixes/releases) first.
 
 [Downloads](https://www.curseforge.com/hytale/mods/refixes) · [Support Discord](https://discord.gg/y5kTgtQtgX)

@@ -21,22 +21,34 @@ public abstract class MixinChunkTrackerQueryReentry {
     private Thread refixes$writeOwner;
 
     @WrapOperation(
-            method = {"tick", "lambda$_loadSectionAsync$1", "lambda$_loadChunkAsync$1"},
+            method = {
+                "tick",
+                "lambda$_loadSectionAsync$0",
+                "lambda$_loadChunkAsync$0",
+                "syncChunkGrids",
+                "writeChunkGridPackets"
+            },
             at = @At(value = "INVOKE", target = "Ljava/util/concurrent/locks/StampedLock;writeLock()J"),
-            require = 3,
-            allow = 3)
-    private long refixes$ownWrite(StampedLock target, Operation<Long> original) {
+            require = 5,
+            allow = 5)
+    private long refixes$ownWriteV08(StampedLock target, Operation<Long> original) {
         long stamp = original.call(target);
         if (target == lock) refixes$writeOwner = Thread.currentThread();
         return stamp;
     }
 
     @WrapOperation(
-            method = {"tick", "lambda$_loadSectionAsync$1", "lambda$_loadChunkAsync$1"},
+            method = {
+                "tick",
+                "lambda$_loadSectionAsync$0",
+                "lambda$_loadChunkAsync$0",
+                "syncChunkGrids",
+                "writeChunkGridPackets"
+            },
             at = @At(value = "INVOKE", target = "Ljava/util/concurrent/locks/StampedLock;unlockWrite(J)V"),
-            require = 6,
-            allow = 6)
-    private void refixes$releaseWrite(StampedLock target, long stamp, Operation<Void> original) {
+            require = 11,
+            allow = 11)
+    private void refixes$releaseWriteV08(StampedLock target, long stamp, Operation<Void> original) {
         if (target == lock) refixes$writeOwner = null;
         original.call(target, stamp);
     }
@@ -48,12 +60,15 @@ public abstract class MixinChunkTrackerQueryReentry {
                 "getLoadedSectionsCount",
                 "getLoadingSectionsCount",
                 "getLoadedChunksDebug",
-                "forEachLoadedSection"
+                "forEachLoadedSection",
+                "isLoaded(Lcom/hypixel/hytale/server/core/universe/world/storage/ChunkGrid;J)Z",
+                "isLoaded(Lcom/hypixel/hytale/server/core/universe/world/storage/ChunkGrid;III)Z",
+                "isTrackingChunkGrid"
             },
             at = @At(value = "INVOKE", target = "Ljava/util/concurrent/locks/StampedLock;readLock()J"),
-            require = 6,
-            allow = 6)
-    private long refixes$ownedRead(StampedLock target, Operation<Long> original) {
+            require = 9,
+            allow = 9)
+    private long refixes$ownedReadV08(StampedLock target, Operation<Long> original) {
         if (target == lock && refixes$writeOwner == Thread.currentThread()) return 0L;
         return original.call(target);
     }
@@ -65,12 +80,15 @@ public abstract class MixinChunkTrackerQueryReentry {
                 "getLoadedSectionsCount",
                 "getLoadingSectionsCount",
                 "getLoadedChunksDebug",
-                "forEachLoadedSection"
+                "forEachLoadedSection",
+                "isLoaded(Lcom/hypixel/hytale/server/core/universe/world/storage/ChunkGrid;J)Z",
+                "isLoaded(Lcom/hypixel/hytale/server/core/universe/world/storage/ChunkGrid;III)Z",
+                "isTrackingChunkGrid"
             },
             at = @At(value = "INVOKE", target = "Ljava/util/concurrent/locks/StampedLock;unlockRead(J)V"),
-            require = 13,
-            allow = 13)
-    private void refixes$ownedReadRelease(StampedLock target, long stamp, Operation<Void> original) {
+            require = 19,
+            allow = 19)
+    private void refixes$ownedReadReleaseV08(StampedLock target, long stamp, Operation<Void> original) {
         if (stamp == 0L) return;
         original.call(target, stamp);
     }

@@ -9,7 +9,10 @@ import com.hypixel.hytale.component.RemoveReason;
 import com.hypixel.hytale.component.Store;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import java.util.Collections;
+import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -20,7 +23,14 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 public class MixinCommandBuffer {
 
     @Unique
-    private static final Set<Class<?>> refixes$reportedMissing = ConcurrentHashMap.newKeySet();
+    private static final Map<Class<?>, Boolean> refixes$reportedMissing =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    @Unique
+    private static final Set<RemoveReason> refixes$reportedRemovedEntity = ConcurrentHashMap.newKeySet();
+
+    @Unique
+    private static final Set<RemoveReason> refixes$reportedForeignEntity = ConcurrentHashMap.newKeySet();
 
     @Redirect(
             method =
@@ -36,7 +46,7 @@ public class MixinCommandBuffer {
             return;
         }
         if (!instance.getArchetype(ref).contains(componentType)
-                && refixes$reportedMissing.add(componentType.getTypeClass())) {
+                && refixes$reportedMissing.putIfAbsent(componentType.getTypeClass(), Boolean.TRUE) == null) {
             Logs.logger()
                     .atWarning()
                     .log(
@@ -73,7 +83,8 @@ public class MixinCommandBuffer {
                     @At(
                             value = "INVOKE",
                             target =
-                                    "Lcom/hypixel/hytale/component/Store;removeEntity(Lcom/hypixel/hytale/component/Ref;Lcom/hypixel/hytale/component/Holder;Lcom/hypixel/hytale/component/RemoveReason;Ljava/lang/Throwable;)Lcom/hypixel/hytale/component/Holder;"))
+                                    "Lcom/hypixel/hytale/component/Store;removeEntity(Lcom/hypixel/hytale/component/Ref;Lcom/hypixel/hytale/component/Holder;Lcom/hypixel/hytale/component/RemoveReason;Ljava/lang/Throwable;)Lcom/hypixel/hytale/component/Holder;"),
+            require = 3)
     private static Holder<Object> refixes$safeRemoveEntity(
             Store<Object> instance,
             Ref<Object> ref,
@@ -81,7 +92,26 @@ public class MixinCommandBuffer {
             RemoveReason reason,
             Throwable source,
             Operation<Holder<Object>> original) {
-        if (!ref.isValid() || ref.getStore() != instance) {
+        if (!ref.isValid()) {
+            if (refixes$reportedRemovedEntity.add(reason)) {
+                Logs.logger()
+                        .atWarning()
+                        .log(
+                                "Ignored a queued entity removal (%s) for an entity that was already removed"
+                                        + " (reported once per removal reason)",
+                                reason);
+            }
+            return holder;
+        }
+        if (ref.getStore() != instance) {
+            if (refixes$reportedForeignEntity.add(reason)) {
+                Logs.logger()
+                        .atWarning()
+                        .log(
+                                "Ignored a queued entity removal (%s) for an entity that belongs to a different"
+                                        + " world or store (reported once per removal reason)",
+                                reason);
+            }
             return holder;
         }
         return original.call(instance, ref, holder, reason, source);

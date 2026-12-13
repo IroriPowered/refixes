@@ -12,6 +12,7 @@ import com.hypixel.hytale.logger.HytaleLogger;
 import com.hypixel.hytale.server.core.entity.entities.Player;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
+import java.util.concurrent.TimeUnit;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
@@ -38,7 +39,8 @@ public class CraftingManagerFixSystem extends EntityTickingSystem<EntityStore> {
             craftingManager.clearBench(ref, commandBuffer);
             LOGGER.atWarning().log("Cleared stale crafting bench for player %s", playerRef.getUsername());
         } catch (Exception e) {
-            LOGGER.atSevere().withCause(e).log("Failed to apply crafting manager fix");
+            LOGGER.atSevere().atMostEvery(10, TimeUnit.MINUTES).withCause(e).log(
+                    "Failed to apply crafting manager fix. Repeated failures are logged at most every 10 minutes");
         }
     }
 

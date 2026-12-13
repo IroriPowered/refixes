@@ -3,7 +3,6 @@ package cc.irori.refixes.system;
 import cc.irori.refixes.component.TickThrottled;
 import cc.irori.refixes.config.ConfigurationKey;
 import cc.irori.refixes.config.impl.TickThrottledCleanupConfig;
-import cc.irori.refixes.version.HytaleVersion;
 import com.hypixel.hytale.component.AddReason;
 import com.hypixel.hytale.component.CommandBuffer;
 import com.hypixel.hytale.component.ComponentType;
@@ -14,8 +13,8 @@ import com.hypixel.hytale.component.query.Query;
 import com.hypixel.hytale.component.system.RefSystem;
 import com.hypixel.hytale.server.core.entity.Frozen;
 import com.hypixel.hytale.server.core.entity.entities.Player;
-import com.hypixel.hytale.server.core.universe.world.npc.INonPlayerCharacter;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
+import com.hypixel.hytale.server.npc.components.NPCComponent;
 import com.hypixel.hytale.server.npc.components.StepComponent;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -61,9 +60,8 @@ public class AiTickThrottlerCleanupSystem extends RefSystem<EntityStore> {
                             ref, commandBuffer, cfg, TickThrottledCleanupConfig.LEGACY_CLEANUP_EXCLUDED_NPC_TYPES)) {
                 commandBuffer.tryRemoveComponent(ref, Frozen.getComponentType());
                 commandBuffer.tryRemoveComponent(ref, StepComponent.getComponentType());
-                ComponentType<EntityStore, TickThrottled> tickThrottledType = TickThrottled.getComponentType();
-                if (tickThrottledType != null) {
-                    commandBuffer.tryRemoveComponent(ref, tickThrottledType);
+                if (liveType != null) {
+                    commandBuffer.tryRemoveComponent(ref, liveType);
                 }
             }
         }
@@ -78,12 +76,11 @@ public class AiTickThrottlerCleanupSystem extends RefSystem<EntityStore> {
         if (excluded.isEmpty()) {
             return false;
         }
-        ComponentType<EntityStore, ? extends INonPlayerCharacter> npcEntityType =
-                HytaleVersion.get().npcComponentType();
+        ComponentType<EntityStore, NPCComponent> npcEntityType = NPCComponent.getComponentType();
         if (npcEntityType == null) {
             return false;
         }
-        INonPlayerCharacter npcEntity = commandBuffer.getComponent(ref, npcEntityType);
+        NPCComponent npcEntity = commandBuffer.getComponent(ref, npcEntityType);
         return npcEntity != null && excluded.contains(npcEntity.getNPCTypeId());
     }
 

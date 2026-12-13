@@ -30,9 +30,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
-public abstract class ChunkLoaderService {
+public final class ChunkLoaderService {
     private static final HytaleLogger LOGGER = Logs.logger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final long MAX_RETRY_NANOS = TimeUnit.MINUTES.toNanos(5);
+    private static final long FLUSH_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
     private final Path dataDir;
     private final Map<String, Map<Long, ChunkData>> keptChunksByWorld = new HashMap<>();
     private final Map<World, WorldState> worlds = new IdentityHashMap<>();
@@ -40,7 +42,7 @@ public abstract class ChunkLoaderService {
     private final CoalescingPersistence<List<Snapshot>> persistence;
     private boolean stopped;
 
-    ChunkLoaderService(Path pluginDataDir) {
+    public ChunkLoaderService(Path pluginDataDir) {
         dataDir = pluginDataDir.resolve("chunkloaders");
         loadAll();
         persistence = new CoalescingPersistence<>((worldName, snapshot) -> {
@@ -52,16 +54,6 @@ public abstract class ChunkLoaderService {
             }
         });
     }
-
-    abstract void reconcile(Store<ChunkStore> store);
-
-    abstract void keepColumn(Store<ChunkStore> store, Ref<ChunkStore> ref, WorldChunk column);
-
-    abstract void requestSections(World world, WorldState state, long index, Hold hold);
-
-    abstract boolean retains(ChunkData registration, int y);
-
-    abstract void sectionHeld(WorldState state, Hold hold, int y);
 
     public synchronized void addChunk(World world, int chunkX, int chunkZ, String label, int sectionY) {
         if (stopped) return;
@@ -153,7 +145,6 @@ public abstract class ChunkLoaderService {
         World previous = currentWorlds.put(world.getName(), world);
         if (previous != null && previous != world) unloadWorld(previous);
         WorldState state = worlds.computeIfAbsent(world, ignored -> new WorldState());
-        state.reconcile = true;
         executeOnWorld(world, () -> maintain(world, state, world.getChunkStore().getStore()));
     }
 
@@ -164,7 +155,6 @@ public abstract class ChunkLoaderService {
             return;
         }
         WorldState state = worlds.get(world);
-        state.reconcile = true;
         executeOnWorld(world, () -> maintain(world, state, world.getChunkStore().getStore()));
     }
 
@@ -172,23 +162,26 @@ public abstract class ChunkLoaderService {
         WorldState state = worlds.remove(world);
         currentWorlds.remove(world.getName(), world);
         if (state == null) return;
-        if (state.dirty && !stopped) save(world.getName());
         state.clear();
     }
 
     public void shutdown(boolean serverStopping) {
         synchronized (this) {
             if (stopped) return;
-            for (var entry : worlds.entrySet()) {
-                if (entry.getValue().dirty) save(entry.getKey().getName());
-            }
             stopped = true;
             for (World world : List.copyOf(worlds.keySet())) unloadWorld(world);
         }
+        long started = System.nanoTime();
         try {
-            persistence.close(serverStopping ? TimeUnit.SECONDS.toNanos(30) : Long.MAX_VALUE);
+            persistence.close(serverStopping ? FLUSH_TIMEOUT_NANOS : Long.MAX_VALUE);
         } catch (IOException e) {
-            LOGGER.atSevere().withCause(e).log("Failed to flush chunk loader registrations");
+            if (serverStopping && System.nanoTime() - started >= FLUSH_TIMEOUT_NANOS) {
+                LOGGER.atWarning().log(
+                        "Chunk loader registrations were not saved within 30 seconds, continuing without waiting: %s",
+                        e.getMessage());
+            } else {
+                LOGGER.atSevere().withCause(e).log("Failed to flush chunk loader registrations");
+            }
         }
     }
 
@@ -236,7 +229,7 @@ public abstract class ChunkLoaderService {
     }
 
     private void load(World world, WorldState state, long index, Hold hold) {
-        if (System.nanoTime() < hold.retryAfter) return;
+        if (System.nanoTime() < hold.columnBackoff.retryAfter) return;
         if (hold.column.get() == null && !hold.loadingColumn) {
             hold.loadingColumn = true;
             try {
@@ -256,6 +249,7 @@ public abstract class ChunkLoaderService {
                     }
                     hold.columnRef = ref;
                     hold.column.set(column);
+                    loaded(world, hold);
                     load(world, state, index, hold);
                 }));
             } catch (RuntimeException e) {
@@ -267,11 +261,90 @@ public abstract class ChunkLoaderService {
         requestSections(world, state, index, hold);
     }
 
+    private void requestSections(World world, WorldState state, long index, Hold hold) {
+        for (int y = 0; y < ChunkUtil.HEIGHT_SECTIONS; y++) request(world, state, index, hold, y);
+        for (int y : hold.registration.sections) {
+            if (y < 0 || y >= ChunkUtil.HEIGHT_SECTIONS) request(world, state, index, hold, y);
+        }
+    }
+
+    private void request(World world, WorldState state, long index, Hold hold, int y) {
+        if (hold.sections.containsKey(y) || backingOff(hold, y) || !hold.requested.add(y)) return;
+        try {
+            var future = world.getChunkStore()
+                    .getChunkSectionReferenceAsync(
+                            hold.registration.x, y, hold.registration.z, GetChunkFlags.SET_TICKING);
+            future.whenComplete((ref, error) -> executeOnWorld(world, () -> {
+                if (!current(world, state, index, hold)) return;
+                if (error != null) {
+                    hold.requested.remove(y);
+                    sectionFailed(world, hold, y, error);
+                    return;
+                }
+                if (ref == null) return;
+                hold.requested.remove(y);
+                if (!ref.isValid()) return;
+                ChunkSection section =
+                        world.getChunkStore().getStore().getComponent(ref, ChunkSection.getComponentType());
+                if (section == null) sectionFailed(world, hold, y, null);
+                else sectionAdded(world.getChunkStore().getStore(), ref, section);
+            }));
+        } catch (RuntimeException e) {
+            hold.requested.remove(y);
+            sectionFailed(world, hold, y, e);
+        }
+    }
+
+    private static boolean retains(ChunkData registration, int y) {
+        return (y >= 0 && y < ChunkUtil.HEIGHT_SECTIONS) || registration.sections.contains(y);
+    }
+
     static void failed(World world, Hold hold, Throwable error) {
-        hold.retryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
-        LOGGER.atWarning().withCause(error).log(
-                "Failed to load retained column/section %d, %d in %s",
-                hold.registration.x, hold.registration.z, world.getName());
+        if (backOff(hold.columnBackoff)) {
+            LOGGER.atWarning().withCause(error).log(
+                    "Failed to load retained column %d, %d in %s. Retrying with backoff up to 5 minutes"
+                            + " without logging each failure.",
+                    hold.registration.x, hold.registration.z, world.getName());
+        }
+    }
+
+    static void loaded(World world, Hold hold) {
+        Backoff backoff = hold.columnBackoff;
+        if (backoff.failures == 0) return;
+        LOGGER.atInfo().log(
+                "Loaded retained column %d, %d in %s after %d failures",
+                hold.registration.x, hold.registration.z, world.getName(), backoff.failures);
+        backoff.failures = 0;
+        backoff.retryAfter = 0L;
+    }
+
+    static boolean backingOff(Hold hold, int y) {
+        Backoff backoff = hold.sectionBackoff.get(y);
+        return backoff != null && System.nanoTime() < backoff.retryAfter;
+    }
+
+    static void sectionFailed(World world, Hold hold, int y, Throwable error) {
+        if (backOff(hold.sectionBackoff.computeIfAbsent(y, ignored -> new Backoff()))) {
+            LOGGER.atWarning().withCause(error).log(
+                    "Failed to load retained section %d of column %d, %d in %s. Retrying with backoff up to 5 minutes"
+                            + " without logging each failure.",
+                    y, hold.registration.x, hold.registration.z, world.getName());
+        }
+    }
+
+    static void sectionLoaded(World world, Hold hold, int y) {
+        Backoff backoff = hold.sectionBackoff.remove(y);
+        if (backoff == null) return;
+        LOGGER.atInfo().log(
+                "Loaded retained section %d of column %d, %d in %s after %d failures",
+                y, hold.registration.x, hold.registration.z, world.getName(), backoff.failures);
+    }
+
+    private static boolean backOff(Backoff backoff) {
+        int failures = ++backoff.failures;
+        backoff.retryAfter = System.nanoTime()
+                + Math.min(MAX_RETRY_NANOS, TimeUnit.SECONDS.toNanos(1) << Math.min(failures - 1, 16));
+        return failures == 1;
     }
 
     public synchronized void sectionAdded(Store<ChunkStore> store, Ref<ChunkStore> ref, ChunkSection section) {
@@ -289,7 +362,8 @@ public abstract class ChunkLoaderService {
         owned.reference = ref;
         owned.section.set(section);
         section.resetActiveTimer();
-        sectionHeld(state, hold, section.getY());
+        hold.requested.remove(section.getY());
+        sectionLoaded(world, hold, section.getY());
     }
 
     public synchronized void sectionRemoved(Store<ChunkStore> store, Ref<ChunkStore> ref, ChunkSection section) {
@@ -314,10 +388,6 @@ public abstract class ChunkLoaderService {
         if (stopped || worlds.get(world) != state || store.isShutdown()) return;
         Map<Long, ChunkData> registrations = keptChunksByWorld.get(world.getName());
         if (registrations == null || registrations.isEmpty()) return;
-        if (state.reconcile) {
-            state.reconcile = false;
-            reconcile(store);
-        }
         for (long index : List.copyOf(registrations.keySet())) {
             Hold hold = hold(world, state, index);
             if (hold == null) continue;
@@ -327,7 +397,6 @@ public abstract class ChunkLoaderService {
                         : null;
                 hold.column.set(column);
                 if (column == null) hold.columnRef = null;
-                else keepColumn(store, hold.columnRef, column);
             }
             for (var entry : List.copyOf(hold.sections.entrySet())) {
                 SectionHold owned = entry.getValue();
@@ -347,10 +416,6 @@ public abstract class ChunkLoaderService {
                 store.tryRemoveComponent(owned.reference, ChunkStore.REGISTRY.getNonTickingComponentType());
             }
             load(world, state, index, hold);
-        }
-        if (state.dirty) {
-            save(world.getName());
-            state.dirty = false;
         }
     }
 
@@ -416,8 +481,6 @@ public abstract class ChunkLoaderService {
 
     static final class WorldState {
         private final Map<Long, Hold> holds = new HashMap<>();
-        private boolean reconcile;
-        boolean dirty;
 
         private void clear() {
             holds.values().forEach(Hold::clear);
@@ -431,7 +494,8 @@ public abstract class ChunkLoaderService {
                 new OwnedKeepLoaded<>(WorldChunk::addKeepLoaded, WorldChunk::removeKeepLoaded);
         private Ref<ChunkStore> columnRef;
         private boolean loadingColumn;
-        private long retryAfter;
+        private final Backoff columnBackoff = new Backoff();
+        private final Map<Integer, Backoff> sectionBackoff = new HashMap<>();
         final Map<Integer, SectionHold> sections = new HashMap<>();
         final Set<Integer> requested = new HashSet<>();
 
@@ -444,6 +508,11 @@ public abstract class ChunkLoaderService {
             sections.clear();
             column.clear();
         }
+    }
+
+    private static final class Backoff {
+        private int failures;
+        private long retryAfter;
     }
 
     private static final class SectionHold {

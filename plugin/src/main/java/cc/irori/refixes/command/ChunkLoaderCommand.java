@@ -29,6 +29,7 @@ public class ChunkLoaderCommand extends CommandBase {
     public ChunkLoaderCommand(ChunkLoaderService service) {
         super("chunkloader", "refixes.commands.chunkloader.desc");
         this.service = service;
+        this.requireNoPermission();
 
         this.addSubCommand(new AddCommand(service));
         this.addSubCommand(new RemoveCommand(service));

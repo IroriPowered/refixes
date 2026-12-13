@@ -7,9 +7,6 @@ import cc.irori.refixes.early.OutgoingQueueLimits;
 
 public class EarlyConfig extends Configuration<EarlyConfig> {
 
-    private static final ConfigurationKey<EarlyConfig, CylinderVisibilityConfig> CYLINDER_VISIBILITY_CONFIG =
-            ConfigurationKey.subConfig("CylinderVisibility", CylinderVisibilityConfig.get());
-
     public static final ConfigurationKey<EarlyConfig, Integer> MAX_SECTIONS_PER_SECOND =
             new ConfigurationKey<>("MaxSectionsPerSecond", ConfigField.INTEGER, 360);
     public static final ConfigurationKey<EarlyConfig, Integer> MAX_SECTIONS_PER_SECOND_LAN =
@@ -26,9 +23,9 @@ public class EarlyConfig extends Configuration<EarlyConfig> {
     public static final ConfigurationKey<EarlyConfig, Integer> PATHFINDING_MAX_PATH_LENGTH =
             new ConfigurationKey<>("PathfindingMaxPathLength", ConfigField.INTEGER, 200);
     public static final ConfigurationKey<EarlyConfig, Integer> PATHFINDING_OPEN_NODES_LIMIT =
-            new ConfigurationKey<>("PathfindingOpenNodesLimit", ConfigField.INTEGER, 80);
+            new ConfigurationKey<>("PathfindingOpenNodesLimit", ConfigField.INTEGER, 200);
     public static final ConfigurationKey<EarlyConfig, Integer> PATHFINDING_TOTAL_NODES_LIMIT =
-            new ConfigurationKey<>("PathfindingTotalNodesLimit", ConfigField.INTEGER, 400);
+            new ConfigurationKey<>("PathfindingTotalNodesLimit", ConfigField.INTEGER, 900);
     public static final ConfigurationKey<EarlyConfig, Integer> PATHFINDING_MAX_NEW_SEARCHES_PER_TICK =
             new ConfigurationKey<>("PathfindingMaxNewSearchesPerTick", ConfigField.INTEGER, 8);
     public static final ConfigurationKey<EarlyConfig, Integer> PATHFINDING_MAX_NODE_EXPANSIONS_PER_TICK =
@@ -36,6 +33,8 @@ public class EarlyConfig extends Configuration<EarlyConfig> {
 
     public static final ConfigurationKey<EarlyConfig, Integer> SHUTDOWN_SAVE_TIMEOUT_SECONDS =
             new ConfigurationKey<>("ShutdownSaveTimeoutSeconds", ConfigField.INTEGER, 10);
+    public static final ConfigurationKey<EarlyConfig, String> EXTERNAL_AUTH_FILE =
+            new ConfigurationKey<>("ExternalAuthFile", ConfigField.STRING, "");
 
     public static final ConfigurationKey<EarlyConfig, Long> OUTGOING_QUEUE_MAX_BYTES =
             new ConfigurationKey<>("OutgoingQueueMaxBytes", ConfigField.LONG, OutgoingQueueLimits.DEFAULT.maxBytes());
@@ -50,7 +49,6 @@ public class EarlyConfig extends Configuration<EarlyConfig> {
 
     public EarlyConfig() {
         register(
-                CYLINDER_VISIBILITY_CONFIG,
                 MAX_SECTIONS_PER_SECOND,
                 MAX_SECTIONS_PER_SECOND_LAN,
                 MAX_SECTIONS_PER_SECOND_LOCAL,
@@ -63,6 +61,7 @@ public class EarlyConfig extends Configuration<EarlyConfig> {
                 PATHFINDING_MAX_NEW_SEARCHES_PER_TICK,
                 PATHFINDING_MAX_NODE_EXPANSIONS_PER_TICK,
                 SHUTDOWN_SAVE_TIMEOUT_SECONDS,
+                EXTERNAL_AUTH_FILE,
                 OUTGOING_QUEUE_MAX_BYTES,
                 OUTGOING_QUEUE_MAX_PACKETS,
                 OUTGOING_QUEUE_BROADCAST_WAIT_MS,

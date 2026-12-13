@@ -2,7 +2,7 @@
   "OtherServerVersions": "SameMinorVersion",
   "Mixins": {
     "Correctness": {
-      "MountPlugin": true,
+      "MountPlugin": false,
       "OutgoingQueueLimits": true,
       "SetupPacing": true,
       "QuicCloseRetention": true,
@@ -14,7 +14,7 @@
       "ConfigLoad": true,
       "PluginPreload": true,
       "PluginLoaderCache": true,
-      "WorldTransfer": true,
+      "WorldTransfer": false,
       "StorageOrdering": true,
       "ChunkSaveQueueOrder": true,
       "BlockChangeSaving": true,
@@ -36,7 +36,7 @@
       "WorldOwnership": true
     },
     "Optimizations": {
-      "SpawnManagerRecalc": false,
+      "SpawnManagerRecalc": true,
       "RepulsionTicker": false,
       "RepulsionNeighbors": false,
       "SkipEmptyLightSections": false,

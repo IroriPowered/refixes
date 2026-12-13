@@ -8,7 +8,6 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 
@@ -29,7 +28,6 @@ public final class WrapperRegression {
 
     private static void run(String[] args) throws Exception {
         if (args.length == 0 || args[0].equals("wrappers")) {
-            worldMap();
             spawning();
             npcKills();
             print("PASS: original-operation composition, exception boundaries, nested shared guards");
@@ -38,46 +36,6 @@ public final class WrapperRegression {
             capability();
             print("PASS: Fabric capability supported, absent, older, missing field, initialization linkage error");
         }
-    }
-
-    private static void worldMap() throws Exception {
-        Object first = fixture("MixinWorldMapTracker");
-        Object second = fixture("MixinWorldMapTracker");
-        AtomicInteger calls = new AtomicInteger();
-        call(first, "refixes$wrapUnloadImages", 3, 7, -9, (Operation<Void>) args -> {
-            calls.incrementAndGet();
-            return null;
-        });
-        require(calls.get() == 1, "world-map original was not called exactly once");
-        call(first, "refixes$wrapUnloadImages", 0, 0, 0, failing(new NullPointerException()));
-        expect(IllegalStateException.class, () -> call(first, "refixes$wrapUnloadImages", 0, 0, 0,
-                failing(new IllegalStateException())));
-        AtomicInteger continued = new AtomicInteger();
-        call(first, "refixes$wrapUnloadImages", 0, 0, 0, (Operation<Void>) args -> {
-            call(second, "refixes$wrapUnloadImages", 0, 0, 0, failing(new NullPointerException()));
-            continued.incrementAndGet();
-            return null;
-        });
-        require(continued.get() == 1, "nested world-map containment changed");
-        AtomicReference<Throwable> threadFailure = new AtomicReference<>();
-        call(first, "refixes$wrapUnloadImages", 0, 0, 0, (Operation<Void>) args -> {
-            Thread thread = new Thread(() -> {
-                try {
-                    call(second, "refixes$wrapUnloadImages", 0, 0, 0, failing(new NullPointerException()));
-                } catch (Throwable failure) {
-                    threadFailure.set(failure);
-                }
-            });
-            thread.start();
-            try {
-                thread.join(5000);
-            } catch (InterruptedException failure) {
-                throw new AssertionError(failure);
-            }
-            require(!thread.isAlive(), "thread-isolation probe did not finish");
-            return null;
-        });
-        require(threadFailure.get() == null, "guard leaked between threads");
     }
 
     private static void spawning() throws Exception {

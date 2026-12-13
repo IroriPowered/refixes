@@ -1,8 +1,6 @@
 package local.hyinit.verify;
 
-import cc.irori.refixes.version.HytaleLine;
-import cc.irori.refixes.version.HytaleVersion;
-import cc.irori.refixes.version.HytaleVersions;
+import cc.irori.refixes.service.SharedInstanceStorage;
 import com.hypixel.hytale.component.Holder;
 import com.hypixel.hytale.server.core.entity.UUIDComponent;
 import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
@@ -29,8 +27,8 @@ public final class SharedInstanceStorageRegression {
     private SharedInstanceStorageRegression() {}
 
     public static void assertSaveSectionCallbacks() throws Exception {
-        RecordingSaver backend = saver();
-        Object storage = HytaleVersion.get().sharedInstanceStorage(backend, null);
+        RecordingSaver backend = new SharedInstanceStorageRegressionV08();
+        Object storage = new SharedInstanceStorage(backend, null);
         Class<?> type = storage.getClass();
         Method saveSection = type.getMethod(
                 "saveSection",
@@ -144,13 +142,6 @@ public final class SharedInstanceStorageRegression {
         System.out.println("[LocalVerify] SharedInstanceStorage saveSection callback regression PASS");
     }
 
-    private static RecordingSaver saver() throws Exception {
-        String line = HytaleLine.nearest(HytaleVersions.running()).name();
-        return (RecordingSaver) Class.forName(SharedInstanceStorageRegression.class.getName() + line)
-                .getDeclaredConstructor()
-                .newInstance();
-    }
-
     public static void runWithRegistry(Store<ChunkStore> chunkStore) throws Exception {
         if (chunkStore == null) {
             throw new AssertionError("Booted ChunkStore is required for UUID-less holder preservation");
@@ -165,8 +156,8 @@ public final class SharedInstanceStorageRegression {
     }
 
     static void runOnStoreThread(Store<ChunkStore> chunkStore) throws Exception {
-        RecordingSaver backend = saver();
-        Object storage = HytaleVersion.get().sharedInstanceStorage(backend, chunkStore);
+        RecordingSaver backend = new SharedInstanceStorageRegressionV08();
+        Object storage = new SharedInstanceStorage(backend, chunkStore);
         Class<?> type = storage.getClass();
         Method saveEntitySection = type.getMethod(
                 "saveEntitySection",

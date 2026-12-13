@@ -5,7 +5,6 @@ import cc.irori.refixes.early.util.SharedInstanceConstants;
 import cc.irori.refixes.system.SharedInstancePersistenceSystem;
 import cc.irori.refixes.util.Early;
 import cc.irori.refixes.util.Logs;
-import cc.irori.refixes.version.HytaleVersion;
 import com.hypixel.hytale.builtin.instances.removal.InstanceDataResource;
 import com.hypixel.hytale.event.EventPriority;
 import com.hypixel.hytale.logger.HytaleLogger;
@@ -112,7 +111,7 @@ public class SharedInstanceBootUnloader {
                                     }
                                     unloadedWorlds.add(world.getWorldConfig().getUuid());
                                     SharedInstancePersistenceSystem.preserveStorage(world.getWorldConfig());
-                                    return HytaleVersion.get().removeWorldAsync(name);
+                                    return Universe.get().removeWorldAsync(name);
                                 },
                                 RefixesScheduler.get())
                         .exceptionally(error -> {

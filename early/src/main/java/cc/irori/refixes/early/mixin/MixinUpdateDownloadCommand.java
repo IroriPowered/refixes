@@ -15,7 +15,8 @@ public class MixinUpdateDownloadCommand {
             at =
                     @At(
                             value = "INVOKE",
-                            target = "Lcom/hypixel/hytale/server/core/auth/ServerAuthManager;hasSessionToken()Z"))
+                            target = "Lcom/hypixel/hytale/server/core/auth/ServerAuthManager;hasSessionToken()Z"),
+            require = 2)
     private static boolean refixes$broaderAuthCheck(ServerAuthManager authManager) {
         return authManager.hasSessionToken() || authManager.hasIdentityToken();
     }

@@ -4,6 +4,7 @@ import static local.hyinit.verify.RegressionRunner.require;
 
 import cc.irori.refixes.early.mixin.MixinBlockSectionSafety;
 import com.hypixel.hytale.codec.ExtraInfo;
+import com.hypixel.hytale.server.core.Options;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.ChunkLightData;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.palette.EmptySectionPalette;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -25,11 +26,14 @@ public final class RecoveryPolicyRegression {
 
     public static void main(String[] args) throws Exception {
         mixinKeepsSectionOnSuccessOrError();
+        mixinLeavesCorruptSectionToVerifyWorlds();
         recoveryRunsOnlyAfterAtomicPreservation();
         failedPreservationDoesNotRecover();
         mixinResetsOnlyAfterPreservingBytes();
         mixinRefusesResetWhenPreservationFails();
         labelCarriesWorldAndSection();
+        repeatedQuarantineOfSameSectionKeepsOneFile();
+        labelKeepsCopyWhenExistingLabelIsNotTheSameFile();
         System.out.println("RecoveryPolicyRegression PASS");
     }
 
@@ -55,6 +59,30 @@ public final class RecoveryPolicyRegression {
             throw new AssertionError("quarantine unexpectedly succeeded in a regular file path");
         } catch (IOException expected) {
             require(recoveries.get() == 0, "recovery ran without a successful quarantine");
+        }
+    }
+
+    private static void mixinLeavesCorruptSectionToVerifyWorlds() throws Exception {
+        Field optionSet = Options.class.getDeclaredField("optionSet");
+        optionSet.setAccessible(true);
+        Object previous = optionSet.get(null);
+        optionSet.set(null, Options.PARSER.parse("--verify-worlds"));
+        try {
+            SectionSafety safety = dirtySection();
+            IllegalStateException corrupt = new IllegalStateException("corrupt section");
+            try {
+                invokeDeserialize(safety, new byte[] {4, 5, 6}, arguments -> {
+                    throw corrupt;
+                });
+                throw new AssertionError("a corrupt section was reset during --verify-worlds, so Hytale would save it back as empty");
+            } catch (IllegalStateException actual) {
+                require(actual == corrupt, "--verify-worlds must see the original decode failure");
+            }
+            require(safety.invalidations == 0 && field(safety, "tickingBlocksCount").equals(3),
+                    "the section changed during --verify-worlds");
+            require(safety.refixes$takeQuarantine() == null, "a quarantine file was written during --verify-worlds");
+        } finally {
+            optionSet.set(null, previous);
         }
     }
 
@@ -116,6 +144,50 @@ public final class RecoveryPolicyRegression {
                 "labelled quarantine name lacks world and section: " + name);
         require(!Files.exists(quarantined), "unlabelled quarantine file was left behind");
         require(Arrays.equals(original, Files.readAllBytes(labelled)), "labelled quarantine changed bytes");
+    }
+
+    private static void repeatedQuarantineOfSameSectionKeepsOneFile() throws Exception {
+        Path directory = Files.createTempDirectory("refixes-recovery-repeat-");
+        Class<?> type = Class.forName(POLICY_CLASS);
+        Method label = type.getMethod("label", Path.class, String.class, int.class, int.class, int.class);
+        byte[] corrupt = {9, 8, 7};
+        Path first = (Path) label.invoke(null, quarantineThen(corrupt, directory, () -> {}), "world", 1, 2, 3);
+        Path second = (Path) label.invoke(null, quarantineThen(corrupt, directory, () -> {}), "world", 1, 2, 3);
+        require(first.equals(second), "the same corrupt bytes of one section were quarantined under two names");
+        Path other = (Path) label.invoke(null, quarantineThen(new byte[] {6, 5}, directory, () -> {}), "world", 1, 2, 3);
+        require(!other.equals(first), "different corrupt bytes of one section overwrote the earlier quarantine");
+        try (Stream<Path> files = Files.list(directory)) {
+            require(files.count() == 2, "repeated loads of one corrupt section kept adding quarantine files");
+        }
+        require(Arrays.equals(corrupt, Files.readAllBytes(first)), "kept quarantine changed bytes");
+    }
+
+    private static void labelKeepsCopyWhenExistingLabelIsNotTheSameFile() throws Exception {
+        Class<?> type = Class.forName(POLICY_CLASS);
+        Method label = type.getMethod("label", Path.class, String.class, int.class, int.class, int.class);
+        byte[] corrupt = {4, 3, 2, 1};
+        for (String occupant : new String[] {"directory", "truncated", "different", "link"}) {
+            Path directory = Files.createTempDirectory("refixes-recovery-occupied-");
+            Path probe = (Path) label.invoke(null, quarantineThen(corrupt, directory, () -> {}), "world", 4, 5, 6);
+            Files.delete(probe);
+            Path same = directory.resolveSibling(directory.getFileName() + "-same.bin");
+            switch (occupant) {
+                case "directory" -> Files.createDirectory(probe);
+                case "truncated" -> Files.write(probe, Arrays.copyOf(corrupt, 2));
+                case "different" -> Files.write(probe, new byte[] {4, 3, 2, 9});
+                default -> {
+                    Files.write(same, corrupt);
+                    Files.createSymbolicLink(probe, same);
+                }
+            }
+            Path quarantined = quarantineThen(corrupt, directory, () -> {});
+            Path kept = (Path) label.invoke(null, quarantined, "world", 4, 5, 6);
+            require(Files.isRegularFile(kept, java.nio.file.LinkOption.NOFOLLOW_LINKS),
+                    "label returned no regular file when an existing " + occupant + " held the label");
+            require(Arrays.equals(corrupt, Files.readAllBytes(kept)),
+                    "the complete quarantine copy was lost to an existing " + occupant + " at the label");
+            Files.deleteIfExists(same);
+        }
     }
 
     private static void mixinRefusesResetWhenPreservationFails() throws Exception {

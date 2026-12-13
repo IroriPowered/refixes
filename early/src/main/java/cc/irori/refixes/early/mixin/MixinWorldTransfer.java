@@ -1,6 +1,5 @@
 package cc.irori.refixes.early.mixin;
 
-import cc.irori.hyinit.api.IfHytale;
 import cc.irori.refixes.early.duck.EntityAdmission;
 import cc.irori.refixes.early.util.WorldPolicyTransfer;
 import cc.irori.refixes.early.util.WorldTransferRecovery;
@@ -42,7 +41,6 @@ public abstract class MixinWorldTransfer implements EntityAdmission {
     @Unique
     private volatile boolean refixes$closing;
 
-    @IfHytale(">=0.8.0-pre.1 || >=0.9.0-0")
     @Inject(
             method = "stopIndividualWorldAsync(Ljava/util/Map;)Ljava/util/concurrent/CompletableFuture;",
             at = @At("HEAD"))
@@ -52,7 +50,8 @@ public abstract class MixinWorldTransfer implements EntityAdmission {
 
     @Inject(
             method = {"stopIndividualWorld(Ljava/util/Map;)V", "onShutdown"},
-            at = @At("HEAD"))
+            at = @At("HEAD"),
+            require = 2)
     private void refixes$cancelTransfersOnShutdown(CallbackInfo ci) {
         refixes$cancelTransfers();
     }

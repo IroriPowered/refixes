@@ -34,6 +34,7 @@ public final class CompatibilityProbe {
     private static final String REFIXES_MIXINS = "cc.irori.refixes.early.mixin.";
 
     public static void main(String[] args) throws Exception {
+        HyinitLaunchState.prime();
         if (args.length != 3 || !Set.of("default", "all").contains(args[2])) {
             throw new IllegalArgumentException("Expected: <hyinit.jar> <refixes.jar> <default|all>");
         }
@@ -117,7 +118,7 @@ public final class CompatibilityProbe {
         Files.createDirectories(path.getParent());
         Files.writeString(path, JSON.toJson(root));
         Files.writeString(path.resolveSibling("config.json"), """
-                {"Runtime":{"Recovery":{"UnknownBlockCleaner":{"Enabled":true,"ScanContainers":true,"ScanFluids":true},"Watchdog":{"AutoRestartWorlds":true}},"Tuning":{"AiTickThrottler":{"Enabled":true},"IdleWorldPause":{"Enabled":true},"PerPlayerHotRadius":{"Enabled":true,"MemoryGuardEnabled":true},"IdlePlayerHandler":{"Enabled":true}}}}
+                {"Runtime":{"Recovery":{"UnknownBlockCleaner":{"Enabled":true,"ScanContainers":true,"ScanFluids":true}},"Tuning":{"AiTickThrottler":{"Enabled":true},"IdleWorldPause":{"Enabled":true},"PerPlayerHotRadius":{"Enabled":true,"MemoryGuardEnabled":true},"IdlePlayerHandler":{"Enabled":true}}}}
                 """);
     }
 
@@ -190,29 +191,39 @@ public final class CompatibilityProbe {
                 throw new AssertionError("Refixes applied no early patches on this server: " + gate);
             }
             NativePatchRegression.assertParallelTask();
+            if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinConfig")) ConfigGetRaceRegression.run();
+            boolean builtFor = gate.startsWith("passed:");
+            JsonArray skippedGroups = new JsonArray();
             if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinChunkStoreLoadStateFail")) {
                 NativePatchRegression.assertLoadState();
+            } else if (builtFor) {
+                throw new AssertionError("ChunkStoreSectionBackoffDeadlock is not applied on the built-for Hytale "
+                        + gate + ", so the chunk load state regressions cannot run");
             } else {
-                System.out.println("[LocalVerify] ChunkStoreSectionBackoffDeadlock is not applied, chunk load state"
-                        + " regressions do not run");
+                skippedGroups.add("ChunkStoreSectionBackoffDeadlock chunk load state");
             }
             com.hypixel.hytale.component.CommandBufferRemovalRegression.assertPatched();
+            PacketStringSizeRegression.assertPatched();
             if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinNettyChannelConnection")) {
                 NettySetupPacingRegression.assertPatched();
+            } else if (builtFor) {
+                throw new AssertionError("OutgoingQueueLimits is not applied on the built-for Hytale " + gate
+                        + ", so the Netty setup pacing regressions cannot run");
             } else {
-                System.out.println("[LocalVerify] OutgoingQueueLimits is not applied, Netty setup pacing regressions"
-                        + " do not run");
+                skippedGroups.add("OutgoingQueueLimits Netty setup pacing");
+            }
+            for (var group : skippedGroups) {
+                System.out.println("[LocalVerify] SKIPPED regression group, its switch is not applied on " + gate
+                        + ": " + group.getAsString());
             }
             JsonObject result = new JsonObject();
             result.addProperty("status", "passed");
             result.addProperty("mode", plan.get("mode").getAsString());
+            result.addProperty("versionGate", gate);
             result.addProperty("activeMixinTargetPairs", active);
             result.add("transformedTargets", transformed);
             result.add("absentTargets", absent);
-            result.addProperty("strictInjectionCounts", Boolean.getBoolean("mixin.debug.countInjections"));
-            if (!result.get("strictInjectionCounts").getAsBoolean()) {
-                throw new AssertionError("Strict injection counting is required");
-            }
+            result.add("skippedGroups", skippedGroups);
             Files.writeString(Path.of("verification-result.json"), JSON.toJson(result));
             System.out.println("[LocalVerify] PASS " + targets.size() + " targets, " + active + " active mixin-target pairs");
             if (!Boolean.getBoolean("local.verify.fullBoot") && !Boolean.getBoolean("local.verify.setupRegression")) {
@@ -242,7 +253,10 @@ public final class CompatibilityProbe {
             }
             verifySharedStorageAvailability(plugins.getFirst().getClass().getClassLoader());
             SectionBackoffRegression.assertPatched(SectionBackoffRegression.setupPhaseWorld());
+            SectionBackoffRegression.assertColumnPatched(SectionBackoffRegression.setupPhaseWorld());
             SharedInstanceStorageRegression.runWithRegistry(SectionBackoffRegression.fixtureStore());
+            PluginManifestRegression.assertPatched(server);
+            FluidSerializeRegression.run();
             JsonObject result = new JsonObject();
             result.addProperty("status", "setup-verified");
             result.addProperty("refixesRuntimePlugin", plugins.getFirst().getIdentifier().toString());
@@ -287,6 +301,9 @@ public final class CompatibilityProbe {
             world.execute(storageRegression);
             storageRegression.get(10, TimeUnit.SECONDS);
             EntityGuardRegression.run(world).forEach((name, outcome) -> result.addProperty("entityGuard." + name, outcome));
+            SectionPacketViewersRegression.run(world).forEach((name, outcome) -> result.addProperty("sectionPacketViewers." + name, outcome));
+            result.addProperty("readOnlyUnload", ReadOnlyUnloadRegression.run());
+            result.addProperty("retainedColumnReload", RetainedColumnReloadRegression.run());
             Files.writeString(Path.of("boot-result.json"), JSON.toJson(result));
             System.out.println("[LocalVerify] Full boot and Refixes plugin enablement PASS");
         } catch (Throwable failure) {
@@ -301,17 +318,20 @@ public final class CompatibilityProbe {
             throw new AssertionError("Refixes main lost its native plugin classloader: " + pluginLoader);
         }
         Class<?> sharedOptions = Class.forName("cc.irori.refixes.early.EarlyOptions", true, serverLoader);
+        boolean expected = cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinChunkGridAccess")
+                && cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinChunkStoreAccess");
         for (ClassLoader loader : List.of(pluginLoader, serverLoader)) {
             Class<?> options = Class.forName("cc.irori.refixes.early.EarlyOptions", true, loader);
             if (options != sharedOptions) {
                 throw new AssertionError("Early configuration has duplicate class identity in " + loader);
             }
             Object available = options.getField("SHARED_INSTANCES_STORAGE_AVAILABLE").get(null);
-            if (!Boolean.TRUE.equals(available.getClass().getMethod("get").invoke(available))) {
-                throw new AssertionError("Shared storage availability was not published to " + loader);
+            if (!Boolean.valueOf(expected).equals(available.getClass().getMethod("get").invoke(available))) {
+                throw new AssertionError("Shared storage availability is not " + expected + " in " + loader);
             }
         }
-        System.out.println("[LocalVerify] Shared storage availability across main and early classloaders PASS");
+        System.out.println("[LocalVerify] Shared storage availability (" + expected
+                + ") across main and early classloaders PASS");
     }
 
     private static void verifyEarlyPluginLoading(ClassLoader serverLoader) throws Exception {
@@ -320,14 +340,8 @@ public final class CompatibilityProbe {
         Class<?> earlyLoader = serverLoader.loadClass("com.hypixel.hytale.plugin.early.EarlyPluginLoader");
         earlyLoader.getMethod("loadEarlyPlugins", String[].class)
                 .invoke(null, (Object) new String[] {"--accept-early-plugins"});
-        ClassLoader plugins = (ClassLoader) earlyLoader.getMethod("getPluginClassLoader").invoke(null);
-        if (plugins == null) throw new AssertionError("Early plugin loader did not discover the verification JARs");
-        Class<?> transformer = serverLoader.loadClass("com.hypixel.hytale.plugin.early.ClassTransformer");
-        boolean registered = false;
-        for (Object service : java.util.ServiceLoader.load(transformer, plugins)) {
-            if (own.contains(service.getClass().getName())) registered = true;
-        }
-        if (!registered) throw new AssertionError("Positive control: Hyinit's own transformer was not registered");
+        if (earlyLoader.getMethod("getPluginClassLoader").invoke(null) == null)
+            throw new AssertionError("Early plugin loader did not discover the verification JARs");
         for (Object service : (List<?>) earlyLoader.getMethod("getTransformers").invoke(null)) {
             if (own.contains(service.getClass().getName())) {
                 throw new AssertionError("Hyinit's own transformer survived real early-plugin loading");

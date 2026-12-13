@@ -1,11 +1,13 @@
 package cc.irori.refixes.early.mixin;
 
+import cc.irori.refixes.early.util.IncidentCounters;
 import cc.irori.refixes.early.util.Logs;
 import com.hypixel.hytale.logger.HytaleLogger;
 import com.hypixel.hytale.math.shape.Box;
 import com.hypixel.hytale.server.core.modules.collision.CollisionModule;
 import com.hypixel.hytale.server.core.modules.collision.CollisionResult;
 import com.hypixel.hytale.server.core.universe.world.World;
+import java.util.concurrent.TimeUnit;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -33,6 +35,12 @@ public class MixinCollisionModule {
                 || !Double.isFinite(v.x)
                 || !Double.isFinite(v.y)
                 || !Double.isFinite(v.z)) {
+            IncidentCounters.COLLISIONS_SKIPPED_NONFINITE.increment();
+            refixes$LOGGER.atWarning().atMostEvery(1, TimeUnit.MINUTES).log(
+                    "Skipped a block collision check in world %s for something with an invalid position %s or"
+                            + " movement %s; it gets no block collisions this tick. If this repeats, look for the"
+                            + " entity or mod that sets such positions.",
+                    world.getName(), pos, v);
             ci.cancel();
             return;
         }

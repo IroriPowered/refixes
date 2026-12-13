@@ -3,6 +3,7 @@ package cc.irori.refixes.version;
 import com.hypixel.hytale.common.semver.Semver;
 import com.hypixel.hytale.common.semver.SemverRange;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.JarURLConnection;
 import java.util.Map;
@@ -20,7 +21,7 @@ public final class HytaleVersions {
     }
 
     public static int hyinitApi() {
-        return diagnostics("apiVersion", new Class<?>[0]) instanceof Integer version ? version : -1;
+        return call("apiVersion", new Class<?>[0]) instanceof Integer version ? version : -1;
     }
 
     public static String hyinitVersion() {
@@ -28,6 +29,10 @@ public final class HytaleVersions {
                         && snapshot.get("hyinitVersion") instanceof String version
                 ? version
                 : null;
+    }
+
+    public static boolean mixinApplied(String mixinClass) {
+        return Boolean.TRUE.equals(diagnostics("mixinApplied", new Class<?>[] {String.class}, mixinClass));
     }
 
     public static boolean matches(String range, String version) {
@@ -43,11 +48,29 @@ public final class HytaleVersions {
 
     private static Object diagnostics(String method, Class<?>[] types, Object... args) {
         try {
-            Class<?> api = Class.forName(DIAGNOSTICS, false, HytaleVersions.class.getClassLoader());
-            Method call = api.getMethod(method, types);
-            return call.invoke(null, args);
-        } catch (ReflectiveOperationException | LinkageError absent) {
+            return call(method, types, args);
+        } catch (IllegalStateException failed) {
             return null;
+        }
+    }
+
+    private static Object call(String method, Class<?>[] types, Object... args) {
+        Method call;
+        try {
+            Class<?> api = Class.forName(DIAGNOSTICS, false, HytaleVersions.class.getClassLoader());
+            call = api.getMethod(method, types);
+        } catch (ClassNotFoundException | NoSuchMethodException absent) {
+            return null;
+        } catch (LinkageError broken) {
+            throw new IllegalStateException("Hyinit's diagnostics API cannot be loaded: " + broken, broken);
+        }
+        try {
+            return call.invoke(null, args);
+        } catch (InvocationTargetException failure) {
+            throw new IllegalStateException(
+                    "Hyinit's diagnostics call " + method + " failed: " + failure.getCause(), failure.getCause());
+        } catch (IllegalAccessException | LinkageError failure) {
+            throw new IllegalStateException("Hyinit's diagnostics call " + method + " failed: " + failure, failure);
         }
     }
 

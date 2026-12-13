@@ -4,7 +4,6 @@ import cc.irori.refixes.early.accessor.ChunkGridAccess;
 import cc.irori.refixes.early.accessor.ChunkStoreAccess;
 import cc.irori.refixes.early.util.SharedInstanceConstants;
 import cc.irori.refixes.system.SharedInstancePersistenceSystem;
-import cc.irori.refixes.version.HytaleVersion;
 import com.hypixel.hytale.builtin.instances.removal.InstanceDataResource;
 import com.hypixel.hytale.component.Holder;
 import com.hypixel.hytale.component.Ref;
@@ -13,16 +12,20 @@ import com.hypixel.hytale.event.EventPriority;
 import com.hypixel.hytale.function.consumer.TriIntConsumer;
 import com.hypixel.hytale.metrics.MetricProvider;
 import com.hypixel.hytale.metrics.MetricResults;
+import com.hypixel.hytale.server.core.entity.Dirty;
 import com.hypixel.hytale.server.core.entity.UUIDComponent;
+import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.universe.world.chunk.ChunkColumn;
 import com.hypixel.hytale.server.core.universe.world.chunk.ChunkFlag;
 import com.hypixel.hytale.server.core.universe.world.chunk.WorldChunk;
 import com.hypixel.hytale.server.core.universe.world.chunk.heightmap.TreeHeightmap;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.BlockComponentSection;
+import com.hypixel.hytale.server.core.universe.world.chunk.section.ChunkSection;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.EntitySection;
 import com.hypixel.hytale.server.core.universe.world.events.RemoveWorldEvent;
 import com.hypixel.hytale.server.core.universe.world.events.StartWorldEvent;
+import com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import com.hypixel.hytale.server.core.universe.world.storage.IChunkLoader;
@@ -31,22 +34,24 @@ import com.hypixel.hytale.server.core.universe.world.storage.component.ChunkSavi
 import it.unimi.dsi.fastutil.longs.LongList;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
-public abstract class SharedInstanceStorage implements IChunkSaver.Cubic, MetricProvider {
-    static final CompletableFuture<Void> SAVED = CompletableFuture.completedFuture(null);
-    final IChunkSaver.Cubic saver;
+public final class SharedInstanceStorage implements IChunkSaver.Cubic, MetricProvider {
+    private static final CompletableFuture<Void> SAVED = CompletableFuture.completedFuture(null);
+    private final IChunkSaver.Cubic saver;
     private final Store<ChunkStore> chunkStore;
-    final Map<Object, CompletableFuture<Void>> writes = new ConcurrentHashMap<>();
-    final Map<UUID, SectionKey> entityOrigins = new ConcurrentHashMap<>();
+    private final Map<Object, CompletableFuture<Void>> writes = new ConcurrentHashMap<>();
+    private final Map<UUID, SectionKey> entityOrigins = new ConcurrentHashMap<>();
 
-    SharedInstanceStorage(IChunkSaver.Cubic saver, Store<ChunkStore> chunkStore) {
+    public SharedInstanceStorage(IChunkSaver.Cubic saver, Store<ChunkStore> chunkStore) {
         this.saver = saver;
         this.chunkStore = chunkStore;
     }
@@ -66,7 +71,7 @@ public abstract class SharedInstanceStorage implements IChunkSaver.Cubic, Metric
             if (!(chunks instanceof ChunkGridAccess gridAccess) || !(chunks instanceof ChunkStoreAccess storeAccess)) {
                 throw new IllegalStateException("Shared-instance cubic storage requires Refixes early storage access");
             }
-            SharedInstanceStorage storage = HytaleVersion.get().sharedInstanceStorage(cubic, chunks.getStore());
+            SharedInstanceStorage storage = new SharedInstanceStorage(cubic, chunks.getStore());
             gridAccess.refixes$setLoader(storage.new Loader(loader));
             storeAccess.refixes$setSaver(storage);
         });
@@ -272,13 +277,75 @@ public abstract class SharedInstanceStorage implements IChunkSaver.Cubic, Metric
                 onIoComplete);
     }
 
-    abstract void includeEntity(
+    private void includeEntity(
             EntitySection snapshot,
             Holder<EntityStore> source,
             SectionKey key,
             CompletableFuture<Void> batch,
             List<UUID> claimed,
-            List<CompletableFuture<Void>> bodies);
+            List<CompletableFuture<Void>> bodies) {
+        if (!source.hasSerializableComponents(EntityStore.REGISTRY.getData())) return;
+        UUIDComponent component = source.ensureAndGetComponent(UUIDComponent.getComponentType());
+        UUID uuid = component.getUuid();
+        SectionKey origin = entityOrigins.putIfAbsent(uuid, key);
+        if (origin != null && !origin.equals(key)) return;
+        CompletableFuture<Void> previous = writes.putIfAbsent(uuid, batch);
+        if (previous != null) {
+            if (previous != batch) bodies.add(previous);
+            return;
+        }
+        claimed.add(uuid);
+        Holder<EntityStore> holder = source.cloneSerializable(EntityStore.REGISTRY.getData());
+        holder.tryRemoveComponent(Dirty.getComponentType());
+        snapshot.loadEntityHolder(holder);
+    }
+
+    @Override
+    public CompletableFuture<Void> saveEntity(UUID uuid, Store<EntityStore> store, Ref<EntityStore> ref) {
+        CompletableFuture<Void> existing = writes.get(uuid);
+        if (existing != null) return existing;
+        TransformComponent transform = store.getComponent(ref, TransformComponent.getComponentType());
+        Ref<ChunkStore> sectionRef = transform == null ? null : transform.getSectionRef();
+        ChunkSection section = sectionRef == null || !sectionRef.isValid()
+                ? null
+                : sectionRef.getStore().getComponent(sectionRef, ChunkSection.getComponentType());
+        if (section == null) return SAVED;
+        SectionKey origin = new SectionKey(section.getX(), section.getY(), section.getZ(), 1);
+        if (writes.containsKey(origin)) return SAVED;
+        SectionKey claimed = entityOrigins.putIfAbsent(uuid, origin);
+        if (claimed != null && !claimed.equals(origin)) return SAVED;
+        CompletableFuture<Void> result = writeOnce(uuid, () -> saver.saveEntity(uuid, store, ref));
+        result.whenComplete((ignored, error) -> {
+            if (error != null) entityOrigins.remove(uuid, origin);
+        });
+        return result;
+    }
+
+    @Override
+    public CompletableFuture<Void> saveSectionHolder(int x, int y, int z, Holder<ChunkStore> holder) {
+        Map<Object, SectionKey> identities = new HashMap<>();
+        collectIdentities(x, y, z, holder.getComponent(EntitySection.getComponentType()), identities);
+        CompletableFuture<Void> saved = saveFresh(identities, () -> saver.saveSectionHolder(x, y, z, holder));
+        if (saved != null) return saved;
+        holder.tryRemoveComponent(EntitySection.getComponentType());
+        holder.tryRemoveComponent(BlockComponentSection.getComponentType());
+        return SAVED;
+    }
+
+    @Override
+    public CompletableFuture<Void> removeSection(int x, int y, int z) {
+        return SAVED;
+    }
+
+    @Override
+    public CompletableFuture<Void> removeEntity(UUID uuid, Object storageState) {
+        return SAVED;
+    }
+
+    @Override
+    public CompletableFuture<Void> removeEntityMembership(UUID uuid, Object storageState) {
+        return SAVED;
+    }
 
     @Override
     public CompletableFuture<Void> saveBlockComponentSection(
@@ -442,13 +509,24 @@ public abstract class SharedInstanceStorage implements IChunkSaver.Cubic, Metric
         }
 
         @Override
-        public CompletableFuture<Void> resolveTreeHeightmapColumns(int x, int z, TreeHeightmap heightmap) {
-            return loader.resolveTreeHeightmapColumns(x, z, heightmap);
+        public void close() throws IOException {
+            loader.close();
         }
 
         @Override
-        public void close() throws IOException {
-            loader.close();
+        public CompletableFuture<Void> resolveTreeHeightmapColumns(
+                ChunkGrid chunkGrid, int x, int z, TreeHeightmap heightmap) {
+            return loader.resolveTreeHeightmapColumns(chunkGrid, x, z, heightmap);
+        }
+
+        @Override
+        public void forEachSectionY(int x, int z, IntConsumer consumer) throws IOException {
+            loader.forEachSectionY(x, z, consumer);
+        }
+
+        @Override
+        public long getUnreadableRowCount() {
+            return loader.getUnreadableRowCount();
         }
     }
 }

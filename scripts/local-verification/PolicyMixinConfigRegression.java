@@ -2,6 +2,7 @@ package local.refixes.policy;
 
 import static local.hyinit.verify.RegressionRunner.require;
 
+import cc.irori.hyinit.LoaderDiagnostics;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -18,13 +19,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import local.hyinit.verify.HyinitLaunchState;
 
 public final class PolicyMixinConfigRegression {
 
@@ -44,36 +48,35 @@ public final class PolicyMixinConfigRegression {
         runInWorkingDirectory("missing");
         runInWorkingDirectory("mapping");
         runInWorkingDirectory("explicit");
-        runInWorkingDirectory("parallel-dependency");
         runInWorkingDirectory("storage-dependency");
         runInWorkingDirectory("transfer-dependency");
         runInWorkingDirectory("misplaced-runtime");
         runInWorkingDirectory("reload");
         runInWorkingDirectory("failed-write");
         runInWorkingDirectory("all-disabled");
-        runInWorkingDirectory("version-accepted", "0.7.7");
-        runInWorkingDirectory("version-older", "0.7.6");
-        runInWorkingDirectory("version-older-allowed-unchanged", "0.7.5");
-        runInWorkingDirectory("version-older-legacy-false", "0.7.5");
-        runInWorkingDirectory("version-accepted", "0.8.0-pre.6");
-        runInWorkingDirectory("version-accepted", "0.8.0-pre.6.1");
-        runInWorkingDirectory("version-newer-minor", "0.9.0");
-        runInWorkingDirectory("version-unreadable", "0.7.7.1");
+        runInWorkingDirectory("version-dropped-line", "0.7.7");
+        runInWorkingDirectory("version-dropped-line-all", "0.7.7");
+        runInWorkingDirectory("version-older-08", "0.8.0-pre.7");
+        runInWorkingDirectory("version-older-backports", "0.8.0-pre.7");
+        runInWorkingDirectory("version-never-backports", "0.8.2");
+        runInWorkingDirectory("version-older-allowed-unchanged", "0.8.0-pre.7");
+        runInWorkingDirectory("version-older-legacy-false", "0.8.0-pre.7");
+        runInWorkingDirectory("version-accepted", "0.8.0");
+        runInWorkingDirectory("version-accepted", "0.8.1");
+        runInWorkingDirectory("version-accepted", "0.9.0-pre.1");
+        runInWorkingDirectory("version-accepted", "0.9.0-pre.1.1");
+        runInWorkingDirectory("version-newer-minor", "0.10.0");
         runInWorkingDirectory("version-unreadable", "0.8.0.1");
-        runInWorkingDirectory("version-newer-minor", "0.9.0-pre.1");
-        runInWorkingDirectory("version-unreadable-all", "0.8.1-pre.1");
-        runInWorkingDirectory("version-unreadable-all", "0.7.7.1");
-        runInWorkingDirectory("version-never", "0.7.8");
-        runInWorkingDirectory("version-never-lowercase", "0.7.8");
-        runInWorkingDirectory("version-invalid-logged", "0.9.0");
-        runInWorkingDirectory("version-override-new-key", "0.7.5");
-        runInWorkingDirectory("version-override-dependency", "0.7.8");
-        runInWorkingDirectory("version-unchanged-unavailable", "0.7.8");
-        runInWorkingDirectory("version-unchanged-unavailable-all", "0.9.0");
-        Path shared = Files.createTempDirectory("refixes-policy-round-trip-");
-        runInWorkingDirectory(shared, "round-trip-first", "0.7.7");
-        runInWorkingDirectory(shared, "round-trip-other", "0.8.0-pre.6");
-        runInWorkingDirectory(shared, "round-trip-back", "0.7.7");
+        runInWorkingDirectory("version-newer-minor", "0.10.0-pre.1");
+        runInWorkingDirectory("version-unreadable-all", "0.8.0.1");
+        runInWorkingDirectory("version-never", "0.8.2");
+        runInWorkingDirectory("version-never-lowercase", "0.8.2");
+        runInWorkingDirectory("version-invalid-logged", "0.10.0");
+        runInWorkingDirectory("version-override-new-key", "0.8.0-pre.7");
+        runInWorkingDirectory("version-override-dependency", "0.8.2");
+        runInWorkingDirectory("version-unchanged-unavailable", "0.8.2");
+        runInWorkingDirectory("version-unchanged-unavailable-all", "0.10.0");
+        runInWorkingDirectory("version-unchanged-newer-pre-release", "0.10.0-pre.1");
         System.out.println("PASS early mixin policy configuration regressions");
     }
 
@@ -130,6 +133,7 @@ public final class PolicyMixinConfigRegression {
     }
 
     private static void runChild(String scenario) throws Exception {
+        HyinitLaunchState.prime();
         Path config = Path.of(CONFIG);
         if (!scenario.equals("missing")) Files.createDirectories(config.getParent());
         switch (scenario) {
@@ -138,24 +142,27 @@ public final class PolicyMixinConfigRegression {
             case "policy" -> verifyPolicyAndSerialization(config);
             case "mapping" -> verifyMapping();
             case "explicit" -> verifyExplicitSelection(config);
-            case "parallel-dependency" -> verifyDependency(config,
-                    "{\"Mixins\":{\"Correctness\":{\"ParallelTaskLifecycle\":false},\"Experimental\":{\"Parallel\":{\"CollectVisible\":true}}}}",
-                    "Mixins.Experimental.Parallel.CollectVisible", "Mixins.Correctness.ParallelTaskLifecycle", "MixinCollectVisibleParallel");
             case "storage-dependency" -> verifyDependency(config,
                     "{\"Mixins\":{\"Features\":{\"SharedInstances\":true,\"SharedInstanceStorage\":false}}}",
                     "Mixins.Features.SharedInstances", "Mixins.Features.SharedInstanceStorage", "MixinInstancesPlugin");
             case "transfer-dependency" -> verifyTransferDependency(config);
-            case "round-trip-first" -> verifyRoundTrip(config, true);
-            case "round-trip-other" -> verifyRoundTripOther(config);
-            case "round-trip-back" -> verifyRoundTrip(config, false);
             case "misplaced-runtime" -> verifyMisplacedRuntime(config);
             case "reload" -> verifyReload(config);
             case "failed-write" -> verifyFailedWrite(config);
             case "all-disabled" -> verifyAllDisabled(config);
             case "version-accepted" -> verifyVersionAccepted(config);
-            case "version-older" -> verifyVersionRejected(config, "{}",
-                    "is older than 0.7.7, the version this Refixes build was made for. Early patches apply on older"
+            case "version-dropped-line" -> verifyVersionRejected(config, "{}",
+                    "is older than 0.8.0, the version this Refixes build was made for. Early patches apply on older"
                             + " versions only when OtherServerVersions is AllPatches.");
+            case "version-dropped-line-all" -> verifyVersionRejected(config,
+                    "{\"OtherServerVersions\":\"AllPatches\"}",
+                    "is older than 0.8.0, the version this Refixes build was made for.");
+            case "version-older-08" -> verifyVersionRejected(config, RETIRED_ONLY,
+                    "is older than 0.8.0, the version this Refixes build was made for. Early patches apply on older"
+                            + " versions only when OtherServerVersions is AllPatches.");
+            case "version-older-backports" -> verifyBackportsKept(config,
+                    "is older than 0.8.0, the version this Refixes build was made for.");
+            case "version-never-backports" -> verifyBackportsKept(config, "OtherServerVersions is Never.");
             case "version-older-allowed-unchanged" -> verifyVersionRejected(config,
                     "{\"OtherServerVersions\":\"AllNewerVersions\"}",
                     "Early patches apply on older versions only when OtherServerVersions is AllPatches.");
@@ -163,7 +170,7 @@ public final class PolicyMixinConfigRegression {
                     "{\"AllowUnsupportedServerVersion\":false}",
                     "Refixes.json: Ignored unknown settings that stay in the file: AllowUnsupportedServerVersion");
             case "version-newer-minor" -> verifyVersionRejected(config, "{}",
-                    "On versions after Hytale 0.8 early patches apply only when OtherServerVersions is"
+                    "On versions after Hytale 0.9 early patches apply only when OtherServerVersions is"
                             + " AllNewerVersions or AllPatches.");
             case "version-unreadable" -> verifyVersionRejected(config, "{}",
                     "Refixes cannot compare the Hytale version " + serverVersion() + " with ");
@@ -178,13 +185,15 @@ public final class PolicyMixinConfigRegression {
                     "OtherServerVersions is Never.");
             case "version-invalid-logged" -> verifyVersionRejected(config,
                     "{\"OtherServerVersions\":\"AllNewerVersion\"}",
-                    "Refixes.json: Replaced invalid value OtherServerVersions=\"AllNewerVersion\" with the default");
+                    "Refixes.json: Used the default for invalid value OtherServerVersions=\"AllNewerVersion\". The file is"
+                            + " unchanged on this start");
             case "version-override-new-key" -> verifyVersionOverride(config,
                     "{\"OtherServerVersions\":\"allpatches\",\"Mixins\":{\"Recovery\":{\"ShutdownSaveTimeout\":true}}}",
-                    "Version gate overridden for Hytale 0.7.5 by OtherServerVersions=AllPatches");
+                    "Version gate overridden for Hytale 0.8.0-pre.7 by OtherServerVersions=AllPatches");
             case "version-override-dependency" -> verifyVersionOverrideDependency(config);
             case "version-unchanged-unavailable" -> verifyVersionUnchangedUnavailable(config, null);
             case "version-unchanged-unavailable-all" -> verifyVersionUnchangedUnavailable(config, "AllNewerVersions");
+            case "version-unchanged-newer-pre-release" -> verifyVersionUnchangedApplied(config);
             default -> throw new IllegalArgumentException("Unknown scenario: " + scenario);
         }
     }
@@ -193,19 +202,19 @@ public final class PolicyMixinConfigRegression {
         String original = """
                 {
                   "Mixins": {
-                    "Tuning": {"CylinderVisibility": false},
+                    "Tuning": {"ChunkStreaming": false},
                     "Recovery": {"ShutdownSaveTimeout": true},
                     "Compatibility": {"DisableLiveConfig": true},
-                    "Experimental": {"Parallel": {"CollectVisible": true}}
+                    "Experimental": {"PathfindingBudget": true}
                   },
                   "Early": {"PathfindingMaxPathLength": 321},
-                  "Runtime": {"Recovery": {"UnknownBlockCleaner": {"Enabled": true, "ScanContainers": true, "ScanFluids": false}}},
+                  "Runtime": {"Tuning": {"IdleWorldPause": {"Enabled": true}}},
                   "Other": {"Keep": "unchanged"}
                 }
                 """;
         Files.writeString(config, original, StandardCharsets.UTF_8);
         Files.writeString(config.resolveSibling("config.json"), """
-                {"Runtime":{"Recovery":{"UnknownBlockCleaner":{"Enabled":true,"ScanContainers":true,"ScanFluids":false}}}}
+                {"Runtime":{"Tuning":{"IdleWorldPause":{"Enabled":true},"AiTickThrottler":{"Enabled":false}}}}
                 """);
 
         Class<?> options = Class.forName(OPTIONS);
@@ -228,31 +237,22 @@ public final class PolicyMixinConfigRegression {
             Method shouldApply = pluginType.getMethod("shouldApplyMixin", String.class, String.class);
 
             require(applies(plugin, shouldApply, "MixinStoreShutdown"), "the shutdown timeout switch must select its store mixin");
-            require(applies(plugin, shouldApply, "MixinWorldShutdown"), "the shutdown timeout switch must select the world shutdown mixin");
             require(applies(plugin, shouldApply, "MixinLiveConfigModule"), "the live config switch must select its mixin");
-            require(applies(plugin, shouldApply, "MixinCollectVisibleParallel"), "current parallel CollectVisible setting must enable its feature");
-            require(applies(plugin, shouldApply, "MixinBlockComponentSectionAccess"), "current container cleaner dependency must select its accessor");
-            require(!applies(plugin, shouldApply, "MixinFluidSection"), "disabled fluid cleaning must not select its accessor");
+            require(applies(plugin, shouldApply, "MixinWorldPathfindingBudget"), "an enabled experimental switch must select its mixin");
+            require(applies(plugin, shouldApply, "MixinWorldPauseOwner"), "an enabled runtime feature must select its accessor");
+            require(!applies(plugin, shouldApply, "MixinThrottleFreezeSave"), "a disabled runtime feature must not select its accessor");
             require(applies(plugin, shouldApply, "MixinChunkGridAccess"), "shared storage access must be independent of instance creation");
             require(enabled(isMixinEnabled, "MixinMountPlugin"), "bootstrap must publish selected mixins before lazy targets load");
             require((boolean) hasSelection.invoke(null), "successful bootstrap must publish a selection");
             require(!enabled(isMixinEnabled, null), "null mixin lookup must be false");
             require(!enabled(isMixinEnabled, "MixinNotConfigured"), "unknown mixin lookup must be false");
             require(!applies(plugin, shouldApply, "MixinNotConfigured"), "unknown mixins must never apply");
-            require(enabled(isMixinEnabled, "MixinBlockComponentSectionAccess"), "bootstrap must publish dependency mixins");
-            require(!enabled(isMixinEnabled, "MixinCollectVisible"), "disabled mixins must not be published as active");
+            require(enabled(isMixinEnabled, "MixinWorldPauseOwner"), "bootstrap must publish dependency mixins");
+            require(!enabled(isMixinEnabled, "MixinPlayerChunkTrackerSystems"), "disabled mixins must not be published as active");
             require(enabled(isolatedLookup, "MixinMountPlugin"), "selected mixins must cross the early/main classloader boundary");
-            require(!enabled(isolatedLookup, "MixinCollectVisible"), "isolated lookup must preserve disabled mixin state");
+            require(!enabled(isolatedLookup, "MixinPlayerChunkTrackerSystems"), "isolated lookup must preserve disabled mixin state");
 
-            JsonObject root = JsonParser.parseString(Files.readString(config)).getAsJsonObject();
-            JsonObject mixins = root.getAsJsonObject("Mixins");
-            require(mixins.getAsJsonObject("Experimental").getAsJsonObject("Parallel").get("CollectVisible").getAsBoolean(), "parallel key missing");
-            require(mixins.getAsJsonObject("Tuning").get("PathfindingLimits").getAsJsonPrimitive().isBoolean(), "pathfinding limit key missing");
-            require(mixins.getAsJsonObject("Optimizations").has("SkipEmptyLightSections") == hytale08(),
-                    "the light toggle must be serialized only on Hytale 0.8");
-            require(root.getAsJsonObject("Early").get("PathfindingMaxPathLength").getAsInt() == 321, "Early root section was not preserved");
-            require(root.getAsJsonObject("Runtime").getAsJsonObject("Recovery").getAsJsonObject("UnknownBlockCleaner").get("ScanContainers").getAsBoolean(), "Runtime root section was not preserved");
-            require(root.getAsJsonObject("Other").get("Keep").getAsString().equals("unchanged"), "unrelated root section was not preserved");
+            require(Files.readString(config).equals(original), "a start that changes nothing must leave the file as written");
         }
     }
 
@@ -279,7 +279,7 @@ public final class PolicyMixinConfigRegression {
         Class<?> pluginType = Class.forName(PLUGIN);
         Object plugin = pluginType.getConstructor().newInstance();
         pluginType.getMethod("onLoad", String.class).invoke(plugin, MIXIN_PACKAGE);
-        require(Files.isRegularFile(config), "missing config must be written");
+        require(!Files.exists(config), "a missing config has nothing to store and must not be written");
         require(!Files.exists(config.resolveSibling("config.json")), "early bootstrap must not create native runtime config");
     }
 
@@ -295,13 +295,30 @@ public final class PolicyMixinConfigRegression {
             array.forEach(value -> require(listed.add(value.getAsString()), "duplicate manifest mixin " + value));
             require(mapped.equals(listed), "every listed mixin must have exactly one policy mapping: mapped=" + mapped + " listed=" + listed);
         }
-        String patches = Files.readString(Path.of(System.getProperty("refixes.docs"), "patches.md"));
+        String patches = Files.readString(Path.of(System.getProperty("refixes.docs"), "reference", "patches.md"));
         var switches = Class.forName(PLUGIN).getDeclaredField("SWITCH_PATHS");
         switches.setAccessible(true);
         for (Object path : (Set<?>) switches.get(null)) {
             String name = path.toString().substring(path.toString().indexOf('.', "Mixins.".length()) + 1);
-            require(patches.contains("`" + name + "`"), "docs/patches.md must describe the switch " + path);
+            require(patches.contains("`" + name + "`"), "docs/reference/patches.md must describe the switch " + path);
         }
+        var toggles = Class.forName(PLUGIN).getDeclaredField("TOGGLES");
+        toggles.setAccessible(true);
+        Set<String> onByDefault = new HashSet<>();
+        for (Object toggle : (List<?>) toggles.get(null)) {
+            Method jsonPath = toggle.getClass().getDeclaredMethod("jsonPath");
+            Method enabled = toggle.getClass().getDeclaredMethod("defaultEnabled");
+            jsonPath.setAccessible(true);
+            enabled.setAccessible(true);
+            String[] parts = (String[]) jsonPath.invoke(toggle);
+            String row = "| `" + parts[parts.length - 1] + "` | `" + enabled.invoke(toggle) + "` |";
+            require(patches.contains(row), "docs/reference/patches.md must give the default of " + String.join(".", parts)
+                    + " as " + row);
+            if ((boolean) enabled.invoke(toggle)) onByDefault.add(String.join(".", parts));
+        }
+        for (String backport : List.of("FluidDrain", "ChangeStatTarget", "AnimationWaitSpeed", "StateAliasOrder"))
+            require(!onByDefault.contains("Mixins.Correctness." + backport),
+                    "the gameplay backport " + backport + " must be off by default");
     }
 
     private static void verifyExplicitSelection(Path config) throws Exception {
@@ -317,9 +334,9 @@ public final class PolicyMixinConfigRegression {
                 }}
                 """);
         String runtimeConfig = """
-                {"Runtime": {"Recovery": {
-                  "UnknownBlockCleaner": {"Enabled": true, "ScanFluids": true},
-                  "Watchdog": {"AutoRestartWorlds": true}
+                {"Runtime": {"Tuning": {
+                  "IdleWorldPause": {"Enabled": true},
+                  "AiTickThrottler": {"Enabled": true}
                 }}}
                 """;
         Files.writeString(config.resolveSibling("config.json"), runtimeConfig);
@@ -328,11 +345,11 @@ public final class PolicyMixinConfigRegression {
         type.getMethod("onLoad", String.class).invoke(plugin, MIXIN_PACKAGE);
         Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
         for (String mixin : Set.of("MixinBodyMotionFindBase", "MixinWorldPathfindingBudget", "MixinAStarLimits",
-                "MixinStoreShutdown", "MixinWorldShutdown", "MixinInstancesPlugin",
-                "MixinFluidSection", "MixinTickingThreadAccess")) {
+                "MixinStoreShutdown", "MixinInstancesPlugin",
+                "MixinWorldPauseOwner", "MixinThrottleFreezeSave")) {
             require(applies(plugin, apply, mixin), "explicit toggle must select " + mixin);
         }
-        for (String mixin : Set.of("MixinWorldTransfer", "MixinCodecMetadata", "MixinBlockComponentSectionAccess",
+        for (String mixin : Set.of("MixinWorldTransfer", "MixinCodecMetadata",
                 "MixinServerAuthManager", "MixinOptions", "MixinMountPlugin", "MixinTrackedPlacementOnAddRemove")) {
             require(!applies(plugin, apply, mixin), "independent disabled toggle must leave out " + mixin);
         }
@@ -345,16 +362,16 @@ public final class PolicyMixinConfigRegression {
     private static void verifyMisplacedRuntime(Path config) throws Exception {
         Files.writeString(config, """
                 {"Mixins":{"Correctness":{"WorldOwnership":false}},
-                 "Runtime":{"Recovery":{
-                  "UnknownBlockCleaner":{"Enabled":true,"ScanContainers":true,"ScanFluids":true},
-                  "Watchdog":{"AutoRestartWorlds":true}
+                 "Runtime":{"Tuning":{
+                  "IdleWorldPause":{"Enabled":true},
+                  "AiTickThrottler":{"Enabled":true}
                 }}}
                 """);
         Class<?> type = Class.forName(PLUGIN);
         Object plugin = type.getConstructor().newInstance();
         type.getMethod("onLoad", String.class).invoke(plugin, MIXIN_PACKAGE);
         Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
-        for (String mixin : Set.of("MixinBlockComponentSectionAccess", "MixinFluidSection", "MixinTickingThreadAccess")) {
+        for (String mixin : Set.of("MixinWorldPauseOwner", "MixinThrottleFreezeSave")) {
             require(!applies(plugin, apply, mixin), "misplaced runtime key must not activate " + mixin);
         }
     }
@@ -390,55 +407,39 @@ public final class PolicyMixinConfigRegression {
         Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
         require(!applies(plugin, apply, mixin), "a switch without its dependency must not apply " + mixin);
         require(applies(plugin, apply, "MixinMountPlugin"), "the other switches must still apply");
-        JsonElement saved = JsonParser.parseString(Files.readString(config));
-        for (String part : feature.split("\\.")) saved = saved.getAsJsonObject().get(part);
-        require(saved.getAsBoolean(), "the file must keep the owner's value of " + feature);
+        require(Files.readString(config).equals(original), "the file must keep the owner's values, " + feature + " included");
+        Class<?> options = Class.forName(OPTIONS);
+        @SuppressWarnings("unchecked")
+        List<String> skipped = (List<String>) options.getMethod("skippedSwitches").invoke(null);
+        require(skipped.contains(feature), "a switch without its dependency must be listed as skipped: " + skipped);
+        @SuppressWarnings("unchecked")
+        List<String> changed = (List<String>) options.getMethod("changedSwitches").invoke(null);
+        require(changed.contains(feature + "=false (needs " + dependency + ", which is off)")
+                        && changed.stream().noneMatch(entry -> entry.equals(feature + "=true")),
+                "a switch without its dependency must be reported as off in the settings rows: " + changed);
     }
 
-    private static final String ROUND_TRIP = "{\"Mixins\":{"
-            + "\"Backports\":{\"ShutdownRemoval\":false},"
-            + "\"Correctness\":{\"PortalDeviceWorldClose\":false,\"RocksDbColumnRemoval\":false,\"WorldRetirement\":true},"
-            + "\"Optimizations\":{\"RocksDbCompression\":true,\"SkipEmptyLightSections\":true}}}";
+    private static final String RETIRED_ONLY = "{\"Mixins\":{\"Optimizations\":{\"SkipEmptyLightSections\":true}}}";
 
-    private static void verifyRoundTrip(Path config, boolean first) throws Exception {
-        if (first) Files.writeString(config, ROUND_TRIP);
-        Class<?> type = Class.forName(PLUGIN);
-        Object plugin = type.getConstructor().newInstance();
-        String log = captured(() -> require(loadFailure(type, plugin) == null, "round trip start must not fail"));
-        require(!log.contains("[Refixes] Refixes.json: "),
-                "a start must not remove a switch of the other Hytale line:\n" + log);
-        JsonObject mixins = JsonParser.parseString(Files.readString(config)).getAsJsonObject().getAsJsonObject("Mixins");
-        require(!mixins.getAsJsonObject("Backports").get("ShutdownRemoval").getAsBoolean(), "ShutdownRemoval=false lost: " + mixins);
-        require(!mixins.getAsJsonObject("Correctness").get("PortalDeviceWorldClose").getAsBoolean(), "PortalDeviceWorldClose=false lost: " + mixins);
-        require(!mixins.getAsJsonObject("Correctness").get("RocksDbColumnRemoval").getAsBoolean(), "RocksDbColumnRemoval=false lost: " + mixins);
-        require(mixins.getAsJsonObject("Correctness").get("WorldRetirement").getAsBoolean(), "WorldRetirement=true lost: " + mixins);
-        require(mixins.getAsJsonObject("Optimizations").get("RocksDbCompression").getAsBoolean(), "RocksDbCompression=true lost: " + mixins);
-        require(mixins.getAsJsonObject("Optimizations").get("SkipEmptyLightSections").getAsBoolean(), "SkipEmptyLightSections=true lost: " + mixins);
-        Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
-        for (String mixin : Set.of("MixinShutdownWorldRemoval", "MixinPortalDeviceWorldClose", "MixinRocksDbColumnRemoval"))
-            require(!applies(plugin, apply, mixin), "a switch turned off before the other Hytale line ran must stay off: " + mixin);
-        require(applies(plugin, apply, "MixinRocksDbCompression"), "RocksDbCompression=true must still apply");
-    }
+    private static final String BACKPORTS_OFF = "{\"OtherServerVersions\":\"Never\",\"Mixins\":{\"Backports\":{"
+            + "\"ShutdownRemoval\":false,\"ShutdownSaveFailure\":false,\"StaticLayers\":false,\"ModelParticleScale\":false}}}";
 
-    private static void verifyRoundTripOther(Path config) throws Exception {
-        Class<?> type = Class.forName(PLUGIN);
-        Object plugin = type.getConstructor().newInstance();
-        String log = captured(() -> require(loadFailure(type, plugin) == null, "round trip start must not fail"));
-        require(!log.contains("[Refixes] Refixes.json: "), "Hytale 0.8 must keep the 0.7 switches:\n" + log);
-        JsonObject mixins = JsonParser.parseString(Files.readString(config)).getAsJsonObject().getAsJsonObject("Mixins");
-        require(!mixins.getAsJsonObject("Backports").get("ShutdownRemoval").getAsBoolean(), "ShutdownRemoval=false lost on 0.8: " + mixins);
-        require(mixins.getAsJsonObject("Optimizations").get("SkipEmptyLightSections").getAsBoolean(), "SkipEmptyLightSections=true lost on 0.8: " + mixins);
-        Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
-        require(applies(plugin, apply, "MixinFloodLightCalculation"), "SkipEmptyLightSections=true must apply on 0.8");
-        require(!applies(plugin, apply, "MixinShutdownWorldRemoval"), "a 0.7 switch must not apply on 0.8");
+    private static void verifyBackportsKept(Path config, String reason) throws Exception {
+        verifyVersionRejected(config, BACKPORTS_OFF, reason);
+        String log = captured(() -> {
+            Class<?> type = Class.forName(PLUGIN);
+            require(loadFailure(type, type.getConstructor().newInstance()) == null, "second start must not fail");
+        });
+        for (String key : List.of("ShutdownRemoval", "ShutdownSaveFailure", "StaticLayers", "ModelParticleScale"))
+            require(log.contains("Refixes.json: Ignored retired setting Mixins.Backports." + key + "=false (Hytale 0.8.0 has"
+                            + " this fix itself, and Refixes no longer supports Hytale 0.7). The file is unchanged on this"
+                            + " start"),
+                    "a start with early patches off must name the removal of " + key + " again:\n" + log);
+        require(Files.readString(config).equals(BACKPORTS_OFF), "a start with early patches off must keep the old keys");
     }
 
     private static void verifyTransferDependency(Path config) throws Exception {
         String original = "{\"Mixins\":{\"Correctness\":{\"StorageOrdering\":false}}}";
-        if (!hytale08()) {
-            verifyDependency(config, original, "Mixins.Correctness.WorldTransfer", "Mixins.Correctness.StorageOrdering", "MixinWorldTransfer");
-            return;
-        }
         Files.writeString(config, original);
         Class<?> type = Class.forName(PLUGIN);
         Object plugin = type.getConstructor().newInstance();
@@ -448,7 +449,8 @@ public final class PolicyMixinConfigRegression {
     }
 
     private static void verifyFailedWrite(Path config) throws Exception {
-        Files.writeString(config, "{\"Mixins\":{\"Correctness\":{\"MountPlugin\":false}}}");
+        Files.writeString(config, "{\"Mixins\":{\"Correctness\":{\"MountPlugin\":false},"
+                + "\"Optimizations\":{\"SkipEmptyLightSections\":true}}}");
         Path parent = config.getParent();
         require(parent.toFile().setWritable(false), "could not make the config directory read-only");
         try {
@@ -470,8 +472,18 @@ public final class PolicyMixinConfigRegression {
         Object plugin = type.getConstructor().newInstance();
         Method load = type.getMethod("onLoad", String.class);
         load.invoke(plugin, MIXIN_PACKAGE);
-        JsonObject root = JsonParser.parseString(Files.readString(config)).getAsJsonObject();
-        disableAll(root.getAsJsonObject("Mixins"));
+        JsonObject root = new JsonObject();
+        var paths = type.getDeclaredField("SWITCH_PATHS");
+        paths.setAccessible(true);
+        for (Object path : (Set<?>) paths.get(null)) {
+            String[] parts = path.toString().split("\\.");
+            JsonObject current = root;
+            for (int i = 0; i < parts.length - 1; i++) {
+                if (!current.has(parts[i])) current.add(parts[i], new JsonObject());
+                current = current.getAsJsonObject(parts[i]);
+            }
+            current.addProperty(parts[parts.length - 1], false);
+        }
         Files.writeString(config, root.toString());
         load.invoke(plugin, MIXIN_PACKAGE);
         require((boolean) options.getMethod("hasMixinSelection").invoke(null), "explicit all-disabled selection must still be published");
@@ -492,7 +504,7 @@ public final class PolicyMixinConfigRegression {
                 "supported version must pass the gate without rejection or override:\n" + log);
         Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
         require(applies(plugin, apply, "MixinWorldTransfer"), "supported version must apply the configured selection");
-        require(Files.exists(config), "supported version must write the config");
+        require(!Files.exists(config), "a start without settings must not write the config");
     }
 
     private static void verifyVersionRejected(Path config, String original, String reason) throws Exception {
@@ -503,7 +515,11 @@ public final class PolicyMixinConfigRegression {
         String log = captured(() -> require(loadFailure(type, plugin) == null, "unsupported version must not stop startup"));
         require(log.contains(reason), "rejection must give its reason \"" + reason + "\":\n" + log);
         require(log.contains("Early mixins disabled for Hytale " + version), "rejection must name the server version:\n" + log);
-        require(log.contains("Refixes supports Hytale 0.7.7 and 0.8.0-pre.6."), "rejection must name the supported versions:\n" + log);
+        String advice = log.contains("Hytale " + version + " is older than ")
+                ? "Update Hytale to a supported version."
+                : "Update Refixes for this server version.";
+        require(log.contains("Refixes supports Hytale 0.8.0 and 0.9.0-pre.1. " + advice),
+                "rejection must end with \"" + advice + "\":\n" + log);
         require((boolean) Class.forName(OPTIONS).getMethod("hasMixinSelection").invoke(null), "rejection must publish an empty selection");
         Method lookup = Class.forName(OPTIONS).getMethod("isMixinEnabled", String.class);
         Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
@@ -531,6 +547,32 @@ public final class PolicyMixinConfigRegression {
         if (otherServerVersions == null) require(!Files.exists(config), "failed comparison must not write the config");
     }
 
+    private static void verifyVersionUnchangedApplied(Path config) throws Exception {
+        Files.writeString(config, "{\"OtherServerVersions\":\"AllNewerVersions\"}");
+        Map<String, Object> check = new HashMap<>();
+        check.put("jar", "refixes.jar");
+        check.put("pluginId", "IroriPowered:Refixes");
+        check.put("status", "compared");
+        check.put("usedMembers", "checked");
+        check.put("baseline", "0.9.0-pre.1");
+        check.put("detail", null);
+        LoaderDiagnostics.WRITER.setChangedTargets(List.of(), List.of(check));
+        String version = serverVersion();
+        Class<?> type = Class.forName(PLUGIN);
+        Object plugin = type.getConstructor().newInstance();
+        String log = captured(() -> require(loadFailure(type, plugin) == null, "an unchanged newer version must not stop startup"));
+        require(!log.contains("Early mixins disabled") && !log.contains("cannot compare"),
+                "AllNewerVersions must not reject Hytale " + version + ":\n" + log);
+        require(log.contains("Hytale " + version + " is newer than 0.9.0-pre.1") && log.contains("whose Hytale code is unchanged"),
+                "AllNewerVersions on Hytale " + version + " must apply the unchanged patches:\n" + log);
+        Method lookup = Class.forName(OPTIONS).getMethod("isMixinEnabled", String.class);
+        Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
+        require(enabled(lookup, "MixinChunkTrackerQueryReentry") && applies(plugin, apply, "MixinChunkTrackerQueryReentry"),
+                "AllNewerVersions on Hytale " + version + " must apply the unchanged MixinChunkTrackerQueryReentry");
+        require(!applies(plugin, apply, "MixinChunkSaveQueueOrder"),
+                "AllNewerVersions on Hytale " + version + " must leave out the world data switch ChunkSaveQueueOrder");
+    }
+
     private static void verifyVersionOverride(Path config, String original, String logged) throws Exception {
         String version = serverVersion();
         Files.writeString(config, original);
@@ -541,9 +583,8 @@ public final class PolicyMixinConfigRegression {
         require(log.contains(logged), "override start must log " + logged + ":\n" + log);
         Method lookup = Class.forName(OPTIONS).getMethod("isMixinEnabled", String.class);
         Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
-        for (String mixin : Set.of("MixinStoreShutdown", "MixinWorldShutdown")) {
-            require(enabled(lookup, mixin) && applies(plugin, apply, mixin), "override must apply configured " + mixin);
-        }
+        require(enabled(lookup, "MixinStoreShutdown") && applies(plugin, apply, "MixinStoreShutdown"),
+                "override must apply configured MixinStoreShutdown");
         JsonObject saved = JsonParser.parseString(Files.readString(config)).getAsJsonObject();
         require(saved.get("OtherServerVersions").getAsString().equals("AllPatches"),
                 "override value must survive serialization: " + saved);
@@ -553,16 +594,9 @@ public final class PolicyMixinConfigRegression {
 
     private static void verifyVersionOverrideDependency(Path config) throws Exception {
         serverVersion();
-        String original = "{\"OtherServerVersions\":\"AllPatches\",\"Mixins\":{\"Correctness\":{\"ParallelTaskLifecycle\":false},"
-                + "\"Experimental\":{\"Parallel\":{\"CollectVisible\":true}}}}";
-        verifyDependency(config, original, "Mixins.Experimental.Parallel.CollectVisible", "Mixins.Correctness.ParallelTaskLifecycle", "MixinCollectVisibleParallel");
-    }
-
-    private static boolean hytale08() throws Exception {
-        URL main = PolicyMixinConfigRegression.class.getResource("/com/hypixel/hytale/Main.class");
-        require(main != null && main.openConnection() instanceof java.net.JarURLConnection, "Hytale server JAR missing");
-        String version = ((java.net.JarURLConnection) main.openConnection()).getMainAttributes().getValue(Attributes.Name.IMPLEMENTATION_VERSION);
-        return version != null && version.startsWith("0.8.");
+        String original = "{\"OtherServerVersions\":\"AllPatches\",\"Mixins\":{\"Features\":{\"SharedInstances\":true,"
+                + "\"SharedInstanceStorage\":false}}}";
+        verifyDependency(config, original, "Mixins.Features.SharedInstances", "Mixins.Features.SharedInstanceStorage", "MixinInstancesPlugin");
     }
 
     private static String serverVersion() {
@@ -599,13 +633,6 @@ public final class PolicyMixinConfigRegression {
         Set<String> mixins = new HashSet<>();
         for (Object mixin : (Set<?>) field.get(null)) mixins.add((String) mixin);
         return mixins;
-    }
-
-    private static void disableAll(JsonObject object) {
-        for (var entry : object.entrySet()) {
-            if (entry.getValue().isJsonObject()) disableAll(entry.getValue().getAsJsonObject());
-            else object.addProperty(entry.getKey(), false);
-        }
     }
 
     private static Throwable loadFailure(Class<?> type, Object plugin) throws Exception {

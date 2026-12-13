@@ -19,11 +19,15 @@ REPO = Path(__file__).resolve().parents[1]
 PROBE_SOURCES = (
     "CompatibilityProbe", "MixinCompatibilityMain", "MixinCompatibilityServer", "MixinCompatibilitySetup",
     "SectionBackoffRegression", "SharedInstanceStorageRegression", "NativePatchRegression",
-    "CommandBufferRemovalRegression", "EntityGuardRegression", "NettySetupPacingRegression", "RegressionRunner",
+    "CommandBufferRemovalRegression", "EntityGuardRegression", "NettySetupPacingRegression",
+    "RegressionRunner", "HyinitLaunchState", "PacketStringSizeRegression",
+    "SectionPacketViewersRegression", "PluginManifestRegression", "FluidSerializeRegression",
+    "ReadOnlyUnloadRegression", "RetainedColumnReloadRegression", "ConfigGetRaceRegression",
+    "MixinConfigGetRace",
 )
 SERVICE_TESTS = ("ChunkLoaderRegression", "CoalescingPersistenceRegression")
-SERVICE_SOURCES = ("main/java/cc/irori/refixes/service/ChunkLoaderService", "v07/java/cc/irori/refixes/service/ChunkLoaderServiceV07",
-                   "v08/java/cc/irori/refixes/service/ChunkLoaderServiceV08", "main/java/cc/irori/refixes/service/CoalescingPersistence",
+SERVICE_SOURCES = ("main/java/cc/irori/refixes/service/ChunkLoaderService",
+                   "main/java/cc/irori/refixes/service/CoalescingPersistence",
                    "main/java/cc/irori/refixes/service/OwnedKeepLoaded")
 SHARED_POLICY_TESTS = (
     ("WrapperRegression", "wrappers"), ("WrapperRegression", "capability"),
@@ -32,17 +36,21 @@ SHARED_POLICY_TESTS = (
 POLICY_TESTS = (
     ("StoreShutdownRegression",), ("ConfigUpgradeRegression",), ("WatchdogPolicyRegression",), ("WorldPolicyRegression",),
     ("WorldPolicyTransferRegression",), ("RecoveryPolicyRegression",), ("RepulsionPolicyRegression",),
-    ("TargetFingerprintRegression",),
+    ("TargetFingerprintRegression",), ("RuntimeExactVersionRegression",), ("SharedInstancePrefixesRegression",), ("SectionFenceRegression",),
+    ("ChunkLoaderPermissionRegression",), ("ServiceLoopRegression",), ("RoleReportsRegression",),
 )
 FINGERPRINTS = "META-INF/hyinit/fingerprints.json"
 SERVER_MAIN = "com/hypixel/hytale/Main.class"
-QUEUE_BASE = {"OutgoingQueueMaxBytes": 8192, "OutgoingQueueMaxPackets": 0}
+QUEUE_BASE = {"OutgoingQueueMaxBytes": 4194304, "OutgoingQueueMaxPackets": 0}
 QUEUE_RUNS = (
     ("broadcast-wait", {}, {"commonParallelism": 1}),
     ("broadcast-no-wait", {"OutgoingQueueBroadcastWaitMs": 0}, {"broadcastWaitMs": 0}),
-    ("broadcast-large-queue", {"OutgoingQueueMaxBytes": 1048576, "OutgoingQueueBroadcastStallMs": 1000},
-     {"maxBytes": 1048576, "broadcastStallMs": 1000, "mode": "large", "commonParallelism": 1}),
+    ("broadcast-large-queue", {"OutgoingQueueMaxBytes": 3145728, "OutgoingQueueBroadcastStallMs": 1000},
+     {"maxBytes": 3145728, "broadcastStallMs": 1000, "mode": "large", "commonParallelism": 1}),
 )
+IPV4_RUNS = (("ipv6-unavailable", False), ("ipv6-available", True))
+IPV4_ONLY = ("-Djava.net.preferIPv4Stack=true", "-Dio.netty.transport.noNative=true")
+IPV4_WARNING = "IPv6 is not available on this host, so the server listens on IPv4 only"
 LIVE_WORLD = "instance-shared-live"
 LIVE_INSTANCE = {"RemovalConditions": [{"Type": "Timeout", "TimeoutSeconds": 0}],
                  "EventTitleOnRemoval": {"PrimaryTitle": {"RawText": "Closing"}, "DurationS": 6.0,
@@ -50,6 +58,16 @@ LIVE_INSTANCE = {"RemovalConditions": [{"Type": "Timeout", "TimeoutSeconds": 0}]
 LIVE_FORBIDDEN = ("Exception while running that command", r"Unloaded \d+ shared instance world",
                   "Failed to unload shared instance world")
 LIVE_STEP_SECONDS = 60
+BAD_PLUGINS = {
+    "bad-manifest-no-group.jar": '{"Name":"NoGroup","Version":"1.0.0","Main":"local.Missing"}',
+    "bad-manifest-no-name.jar": '{"Group":"LocalVerification","Version":"1.0.0","Main":"local.Missing"}',
+    "bad-manifest-field.jar": '{"Group":"LocalVerification","Name":"BadField","Version":{},"Main":"local.Missing"}',
+    "bad-manifest-syntax.jar": '{"Group": "LocalVerification", "Name": ',
+}
+BAD_PACKS = {
+    "BadPackNoGroup": '{"Name":"BadPackNoGroup","Version":"1.0.0"}',
+    "BadPackSyntax": '{"Group": "LocalVerification", "Name": ',
+}
 LIVE = []
 
 
@@ -74,11 +92,23 @@ def arguments():
         "Verify built Hyinit and Refixes JARs against a Hytale server JAR. "
         "apply: every active mixin merges in default and all-switches mode, with probe regressions. "
         "regressions: plain JVM tests. queue-limits: outgoing queue limits in Hyinit JVMs. "
+        "ipv4-fallback: QUIC transport and wildcard binds with and without IPv6 in Hyinit JVMs. "
+        "backports: two asset boots, with the Hytale 0.9.0-pre.1 backport switches on and off, that check each "
+        "backported fix, run by all when --assets is given. "
+        "save-concurrency: two asset boots, with default settings and with Correctness.ChunkSaveConcurrency off, that check how many "
+        "dirty sections start to save while the disk is busy, run by all when --assets is given. "
+        "world-reuse: an asset boot that removes a world with DeleteOnRemove while its stopped thread is held, makes a "
+        "world with the same name and checks that the deferred deletion keeps the new folder and its block, run by all "
+        "when --assets is given. "
+        "restored: three asset boots that seed a world with a block, fluid and chest item of a test asset pack, then "
+        "remove the pack and check that the opt-in unknown block cleaner keeps them while off and removes them while "
+        "on, and that the opt-in repulsion switches count work on NPCs given repulsion with /repulsion add, run by "
+        "all when --assets is given. "
         "all: every one of them. "
         "worksheet: the Hytale changes behind each changed mixin, not part of all. "
         "live: one asset boot that runs /chunk unload on a chunk loader column and leaves a shared instance world "
         "that Hytale already removes to Hytale, not part of all."))
-    parser.add_argument("command", choices=("apply", "regressions", "queue-limits", "worksheet", "live", "all"))
+    parser.add_argument("command", choices=("apply", "regressions", "queue-limits", "ipv4-fallback", "backports", "save-concurrency", "world-reuse", "restored", "worksheet", "live", "all"))
     for name in ("java-home", "hyinit-jar", "refixes-jar", "server-jar", "output-dir"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--baseline-server-jar", type=Path, help="pinned server JAR, required by worksheet")
@@ -93,6 +123,8 @@ def arguments():
     parser.add_argument("--stop-timeout", type=positive, default=60, help="seconds for a clean stop")
     parser.add_argument("--timeout", type=positive, default=360, help="seconds per process (default: 360)")
     parser.add_argument("--keep-runtime", action="store_true", help="keep world and prefab cache files of apply")
+    parser.add_argument("--switch-off", action="append", default=[], metavar="Mixins.Category.Switch",
+                        help="apply: turn this switch off in default mode, to see its regression fail without the fix")
     args = parser.parse_args()
     if args.command == "worksheet" and args.baseline_server_jar is None:
         parser.error(f"{args.command} needs --baseline-server-jar")
@@ -118,7 +150,7 @@ def stop(process):
             pass
 
 
-def run(ctx, name, command, cwd, boot=False):
+def run(ctx, name, command, cwd, boot=False, codes=(0,)):
     command = list(map(str, command))
     log_path = ctx.out / "logs" / (name + ".log")
     print(f"[{name}] {shlex.join(command)}", flush=True)
@@ -148,7 +180,7 @@ def run(ctx, name, command, cwd, boot=False):
     seconds = round(time.monotonic() - started, 2)
     ctx.phases[name] = {"seconds": seconds, "exitCode": process.returncode, "log": str(log_path)}
     ctx.save()
-    if process.returncode != 0:
+    if process.returncode not in codes:
         print(log_path.read_text(errors="replace")[-12000:], file=sys.stderr, flush=True)
         raise Failure(f"{name} exited {process.returncode}, inspect {log_path}")
     if boot:
@@ -223,16 +255,48 @@ def server_as_built(ctx):
     return path
 
 
+def bad_manifests(mods):
+    mods.mkdir(parents=True, exist_ok=True)
+    for name, manifest in BAD_PLUGINS.items():
+        with zipfile.ZipFile(mods / name, "w") as jar:
+            jar.writestr("manifest.json", manifest)
+    for name, manifest in BAD_PACKS.items():
+        (mods / name).mkdir()
+        (mods / name / "manifest.json").write_text(manifest)
+
+
+def require_manifest_warnings(log):
+    lines = [line for line in log.read_text(errors="replace").splitlines() if "Failed to load" in line]
+    missing = [name for name in (*BAD_PLUGINS, *BAD_PACKS) if not any(name in line for line in lines)]
+    if missing:
+        raise Failure(f"no 'Failed to load' warning for the broken manifests {missing} in {log}")
+
+
+def switch_off(runtime, switches):
+    """Writes each Mixins.Category.Switch path as false into the runtime's Refixes.json."""
+    config = {}
+    for switch in switches:
+        *parents, key = switch.split(".")
+        node = config
+        for part in parents:
+            node = node.setdefault(part, {})
+        node[key] = False
+    path = runtime / "mods" / "IroriPowered_Refixes" / "Refixes.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(config) + "\n")
+
+
 def apply(ctx):
     assets = ctx.args.assets.expanduser().resolve() if ctx.args.assets else None
     if assets is not None and not (assets.is_dir() or zipfile.is_zipfile(assets)):
         raise Failure(f"assets must be a directory or ZIP: {assets}")
     classes = ctx.out / "probe-classes"
     javac(ctx, "compile-probe", ctx.jars, classes,
-          fixtures((*PROBE_SOURCES, "SharedInstanceStorageRegression" + hytale_line(ctx.server))))
+          fixtures((*PROBE_SOURCES, "SharedInstanceStorageRegressionV08")))
     helper = ctx.out / "local-verification-only.jar"
     probe_jar(classes, helper, "CompatibilityProbe",
-              ["MixinCompatibilityMain", "MixinCompatibilitySetup", "MixinCompatibilityServer"])
+              ["MixinCompatibilityMain", "MixinCompatibilitySetup", "MixinCompatibilityServer",
+               "MixinConfigGetRace"])
     java = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m", "-Xverify:all",
             "-XX:ActiveProcessorCount=2", f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}",
             "-Djava.awt.headless=true", "-Djoml.nounsafe=true", "--add-opens", "java.base/sun.misc=ALL-UNNAMED",
@@ -246,16 +310,25 @@ def apply(ctx):
         run(ctx, mode + "-prepare", [ctx.java_home / "bin/java", "-Xmx256m", "-cp",
                                      os.pathsep.join(map(str, (as_built, helper, *ctx.jars))),
                                      "local.hyinit.verify.CompatibilityProbe", ctx.hyinit, ctx.refixes, mode], runtime)
+        if mode == "default" and ctx.args.switch_off:
+            switch_off(runtime, ctx.args.switch_off)
         run(ctx, mode, [*java, *launch], runtime)
-        if read_json(runtime / "verification-result.json").get("status") != "passed":
+        probe = read_json(runtime / "verification-result.json")
+        if probe.get("status") != "passed":
             raise Failure(f"{mode}: probe did not pass")
+        if probe.get("skippedGroups"):
+            ctx.phases[mode]["skippedGroups"] = probe["skippedGroups"]
+            ctx.save()
+            print(f"[{mode}] SKIPPED on {probe.get('versionGate')}: {', '.join(probe['skippedGroups'])}", flush=True)
         if assets is None:
             continue
         asset_args = [f"--assets={assets}", "--auth-mode=offline", f"--bind={ctx.args.bind}",
                       f"--prefab-cache={runtime / 'prefab-cache'}", "--disable-cpb-build", "--disable-file-watcher"]
+        bad_manifests(runtime / "mods")
         run(ctx, mode + "-setup", [*java, "-Dlocal.verify.setupRegression=true", *launch, *asset_args], runtime)
         if read_json(runtime / "setup-result.json").get("status") != "setup-verified":
             raise Failure(f"{mode}: setup regressions did not pass")
+        require_manifest_warnings(ctx.out / "logs" / (mode + "-setup.log"))
         if ctx.args.full_boot:
             run(ctx, mode + "-boot", [*java, "-Dlocal.verify.fullBoot=true", *launch, *asset_args], runtime, boot=True)
             boot = read_json(runtime / "boot-result.json")
@@ -268,6 +341,199 @@ def apply(ctx):
         raise Failure("a run changed the shared assets")
 
 
+BACKPORTS = {
+    "StateAliasOrder": "stateAlias",
+    "AnimationWaitSpeed": "animationWait",
+    "MissingResponseCurve": "missingCurve",
+    "TargetMissingSection": "targetSky",
+    "ChangeStatTarget": "changeStatTarget",
+    "FluidDrain": "fluidDrain",
+    "TriggerEffectAnyY": "triggerAnyY",
+    "SkinGradientTone": "skinTone",
+    "BrushFluidPlacement": "brushFluid",
+}
+
+
+def backports(ctx):
+    if ctx.args.assets is None:
+        raise Failure("backports needs --assets")
+    assets = ctx.args.assets.expanduser().resolve()
+    classes = ctx.out / "backport-classes"
+    javac(ctx, "compile-backports", ctx.jars, classes, fixtures(("BackportRegression", "MixinBackportServer")))
+    helper = ctx.out / "backport-verification.jar"
+    probe_jar(classes, helper, "BackportRegression", ["MixinBackportServer"])
+    fixed_upstream = not server_version(ctx.server).startswith("0.8.")
+    java = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m", "-XX:ActiveProcessorCount=2",
+            f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}", "-Djava.awt.headless=true", "-Djoml.nounsafe=true",
+            "--add-opens", "java.base/sun.misc=ALL-UNNAMED", "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"]
+    failures = []
+    for mode in ("on", "off"):
+        runtime = server_dir(ctx, ctx.out / "runtime" / mode, helper)
+        config = runtime / "mods" / "IroriPowered_Refixes"
+        config.mkdir(parents=True)
+        (config / "Refixes.json").write_text(json.dumps(
+            {"Mixins": {"Correctness": {name: mode == "on" for name in BACKPORTS}}}) + "\n")
+        run(ctx, "backports-" + mode, [*java, f"--assets={assets}", "--auth-mode=offline", f"--bind={ctx.args.bind}",
+                                       f"--prefab-cache={runtime / 'prefab-cache'}", "--disable-cpb-build",
+                                       "--disable-file-watcher"], runtime, boot=True)
+        checks = read_json(runtime / "backport-result.json")
+        ctx.phases["backports-" + mode]["checks"] = checks
+        ctx.save()
+        expect_pass = mode == "on" or fixed_upstream
+        for switch, check in BACKPORTS.items():
+            outcome = checks.get(check, "missing")
+            print(f"[backports-{mode}] {switch} ({check}): {outcome}", flush=True)
+            if outcome != "pass" if expect_pass else not outcome.startswith("fail: "):
+                failures.append(f"{mode}: {check} {outcome}, expected {'pass' if expect_pass else 'the bug check to fail'}")
+        if not ctx.args.keep_runtime:
+            for name in ("universe", "prefab-cache"):
+                shutil.rmtree(runtime / name, ignore_errors=True)
+    if failures:
+        raise Failure("; ".join(failures))
+
+
+def save_concurrency(ctx):
+    if ctx.args.assets is None:
+        raise Failure("save-concurrency needs --assets")
+    assets = ctx.args.assets.expanduser().resolve()
+    classes = ctx.out / "save-concurrency-classes"
+    javac(ctx, "compile-save-concurrency", ctx.jars, classes, fixtures(("SaveConcurrencyRegression", "MixinSaveConcurrencyServer")))
+    helper = ctx.out / "save-concurrency-verification.jar"
+    probe_jar(classes, helper, "SaveConcurrencyRegression", ["MixinSaveConcurrencyServer"])
+    java = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m", "-XX:ActiveProcessorCount=2",
+            f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}", "-Djava.awt.headless=true", "-Djoml.nounsafe=true",
+            "--add-opens", "java.base/sun.misc=ALL-UNNAMED", "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"]
+    failures = []
+    for mode in ("on", "off"):
+        runtime = server_dir(ctx, ctx.out / "runtime" / mode, helper)
+        config = runtime / "mods" / "IroriPowered_Refixes"
+        config.mkdir(parents=True)
+        if mode == "off":
+            (config / "Refixes.json").write_text(json.dumps({"Mixins": {"Correctness": {"ChunkSaveConcurrency": False}}}) + "\n")
+        run(ctx, "save-concurrency-" + mode, [*java, f"--assets={assets}", "--auth-mode=offline", f"--bind={ctx.args.bind}",
+                                              f"--prefab-cache={runtime / 'prefab-cache'}", "--disable-cpb-build",
+                                              "--disable-file-watcher"], runtime, boot=True)
+        outcome = read_json(runtime / "save-concurrency-result.json").get("saveConcurrency", "missing")
+        ctx.phases["save-concurrency-" + mode]["check"] = outcome
+        ctx.save()
+        print(f"[save-concurrency-{mode}] ChunkSaveConcurrency: {outcome}", flush=True)
+        if outcome != "pass" if mode == "on" else not outcome.startswith("fail: "):
+            failures.append(f"{mode}: {outcome}, expected {'pass' if mode == 'on' else 'the bug check to fail'}")
+        if not ctx.args.keep_runtime:
+            for name in ("universe", "prefab-cache"):
+                shutil.rmtree(runtime / name, ignore_errors=True)
+    if failures:
+        raise Failure("; ".join(failures))
+
+def world_reuse(ctx):
+    if ctx.args.assets is None:
+        raise Failure("world-reuse needs --assets")
+    assets = ctx.args.assets.expanduser().resolve()
+    classes = ctx.out / "world-reuse-classes"
+    javac(ctx, "compile-world-reuse", ctx.jars, classes,
+          fixtures(("WorldReuseRegression", "MixinWorldReuseServer", "MixinWorldReuseShutdownHook")))
+    helper = ctx.out / "world-reuse-verification.jar"
+    probe_jar(classes, helper, "WorldReuseRegression", ["MixinWorldReuseServer", "MixinWorldReuseShutdownHook"])
+    java = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m", "-XX:ActiveProcessorCount=2",
+            f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}", "-Djava.awt.headless=true", "-Djoml.nounsafe=true",
+            "--add-opens", "java.base/sun.misc=ALL-UNNAMED", "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"]
+    runtime = server_dir(ctx, ctx.out / "runtime", helper)
+    run(ctx, "world-reuse", [*java, f"--assets={assets}", "--auth-mode=offline", f"--bind={ctx.args.bind}",
+                             f"--prefab-cache={runtime / 'prefab-cache'}", "--disable-cpb-build",
+                             "--disable-file-watcher"], runtime, boot=True)
+    outcome = read_json(runtime / "world-reuse-result.json").get("worldReuse", "missing")
+    ctx.phases["world-reuse"]["check"] = outcome
+    ctx.save()
+    print(f"[world-reuse] {outcome}", flush=True)
+    if not ctx.args.keep_runtime:
+        for name in ("universe", "prefab-cache"):
+            shutil.rmtree(runtime / name, ignore_errors=True)
+    if outcome != "pass":
+        raise Failure(outcome)
+
+# The test block is a full copy of the stock Rock_Stone item and block definition (no aliases, set or resource types,
+# which would clash with the stock block): a Template_ parent is not loaded as a block.
+RESTORED_PACK = {
+    "manifest.json": {"Group": "LocalVerification", "Name": "RefixesTestPack", "Version": "1.0.0"},
+    "Server/Item/Items/Refixes_Test_Block.json": {
+        "TranslationProperties": {"Name": "server.items.Rock_Stone.name"},
+        "ItemLevel": 10, "MaxStack": 100, "Icon": "Icons/ItemsGenerated/Rock_Stone.png",
+        "Categories": ["Blocks.Rocks"], "PlayerAnimationsId": "Block",
+        "BlockType": {
+            "Material": "Solid", "DrawType": "Cube", "Group": "Stone", "Flags": {},
+            "Gathering": {"Breaking": {"GatherType": "Rocks", "ItemId": "Rock_Stone_Cobble"}},
+            "BlockParticleSetId": "Stone", "Textures": [{"All": "BlockTextures/Rock_Stone.png", "Weight": 1}],
+            "ParticleColor": "#737055", "BlockSoundSetId": "Stone", "PhysicalMaterialId": "Stone",
+            "BlockBreakingDecalId": "Breaking_Decals_Rock", "TextureComputedColor": "#79785A"},
+        "Tags": {"Type": ["Rock"]}, "ItemSoundSetId": "ISS_Blocks_Stone"},
+    "Server/Item/Items/Refixes_Test_Item.json": {"Parent": "Ingredient_Bar_Bronze"},
+    "Server/Item/Block/Fluids/Refixes_Test_Fluid.json": {"Parent": "Slime_Source"},
+}
+
+
+def restored(ctx):
+    if ctx.args.assets is None:
+        raise Failure("restored needs --assets")
+    assets = ctx.args.assets.expanduser().resolve()
+    classes = ctx.out / "restored-classes"
+    javac(ctx, "compile-restored", ctx.jars, classes, fixtures(("RestoredSwitchesRegression", "MixinRestoredSwitchesServer")))
+    helper = ctx.out / "restored-verification.jar"
+    probe_jar(classes, helper, "RestoredSwitchesRegression", ["MixinRestoredSwitchesServer"])
+    java = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m", "-XX:ActiveProcessorCount=2",
+            f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}", "-Djava.awt.headless=true", "-Djoml.nounsafe=true",
+            "--add-opens", "java.base/sun.misc=ALL-UNNAMED", "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"]
+    runtime = server_dir(ctx, ctx.out / "runtime", helper)
+    config = runtime / "mods" / "IroriPowered_Refixes"
+    config.mkdir(parents=True)
+    pack = runtime / "mods" / "RefixesTestPack"
+    for name, content in RESTORED_PACK.items():
+        (pack / name).parent.mkdir(parents=True, exist_ok=True)
+        (pack / name).write_text(json.dumps(content) + "\n")
+    failures = []
+    for mode in ("seed", "off", "on"):
+        on = mode == "on"
+        (runtime / "restored-mode.txt").write_text(mode + "\n")
+        (config / "Refixes.json").write_text(json.dumps({"Mixins": {
+            "Optimizations": {"RepulsionTicker": on, "RepulsionNeighbors": on},
+            "Diagnostics": {"PatchCounters": True}}}) + "\n")
+        (config / "config.json").write_text(json.dumps({"Runtime": {"Recovery": {"UnknownBlockCleaner": {
+            "Enabled": on, "ScanFluids": True, "ScanContainers": True}}}}) + "\n")
+        (runtime / "restored-result.json").unlink(missing_ok=True)
+        (runtime / "boot-result.json").unlink(missing_ok=True)
+        run(ctx, "restored-" + mode, [*java, f"--assets={assets}", "--auth-mode=offline", f"--bind={ctx.args.bind}",
+                                       f"--prefab-cache={runtime / 'prefab-cache'}", "--disable-cpb-build",
+                                       "--disable-file-watcher"], runtime, boot=True)
+        result = read_json(runtime / "restored-result.json")
+        ctx.phases["restored-" + mode]["result"] = result
+        ctx.save()
+        print(f"[restored-{mode}] {json.dumps(result)}", flush=True)
+        mixins = result.get("mixins", {})
+        expected = {} if mode == "seed" else {mixin: on for mixin in (
+            "MixinRepulsionTicker", "MixinRepulsionNeighbors", "MixinFluidSection", "MixinBlockComponentSectionAccess")}
+        for mixin, applied in expected.items():
+            if mixins.get(mixin) is not applied:
+                failures.append(f"{mode}: {mixin} applied={mixins.get(mixin)}, expected {applied}")
+        if mode == "seed":
+            if result.get("cleaner") != "seeded":
+                failures.append(f"seed: {result.get('cleaner', result.get('error', 'missing'))}")
+            shutil.rmtree(pack)
+            continue
+        if result.get("cleaner") != ("removed" if on else "kept"):
+            failures.append(f"{mode} cleaner: {result.get('cleaner', result.get('error', 'missing'))}")
+        if not str(result.get("repulsion", "")).startswith("pass"):
+            failures.append(f"{mode} repulsion: {result.get('repulsion', result.get('error', 'missing'))}")
+    if not ctx.args.keep_runtime:
+        for name in ("universe", "prefab-cache"):
+            shutil.rmtree(runtime / name, ignore_errors=True)
+    if failures:
+        raise Failure("; ".join(failures))
+
+
+
 def regressions(ctx):
     java = [ctx.java_home / "bin/java", "-Xverify:all", "-Xmx256m", "-XX:ActiveProcessorCount=2",
             "-Djava.util.concurrent.ForkJoinPool.common.parallelism=2", f"-Drefixes.fixtures={FIXTURES / 'configs'}", f"-Drefixes.docs={REPO / 'docs'}"]
@@ -278,19 +544,22 @@ def regressions(ctx):
            *(plugin / (name + ".java") for name in SERVICE_SOURCES), *fixtures((*SERVICE_TESTS, "RegressionRunner"))])
     policy = ctx.out / "policy-classes"
     javac(ctx, "compile-policy", ctx.jars, policy,
-          fixtures(sorted({test[0] for test in (*POLICY_TESTS, *SHARED_POLICY_TESTS)} | {"RegressionRunner"})))
+          fixtures(sorted({test[0] for test in (*POLICY_TESTS, *SHARED_POLICY_TESTS)} | {"RegressionRunner", "HyinitLaunchState"})))
     shared = [":".join((main_class(FIXTURES / (name + ".java")), *test_args)) for name, *test_args in SHARED_POLICY_TESTS]
     tests = [(service, name) for name in SERVICE_TESTS] + [(policy, *test) for test in POLICY_TESTS] + [
         (policy, "RegressionRunner", *shared)]
     as_built = server_as_built(ctx)
+    runner = main_class(FIXTURES / "RegressionRunner.java")
     for classes, name, *test_args in tests:
         label = "SharedPolicyRegressions" if name == "RegressionRunner" else "-".join((name, *test_args))
+        if name != "RegressionRunner":
+            test_args = [":".join((main_class(FIXTURES / (name + ".java")), *test_args))]
         cwd = ctx.out / "runtime" / label
         cwd.mkdir(parents=True)
         temporary = ctx.out / "tmp" / label
         temporary.mkdir(parents=True)
         run(ctx, label, [*java, f"-Djava.io.tmpdir={temporary}", "-cp", os.pathsep.join(map(str, (as_built, classes, *ctx.jars))),
-                         main_class(FIXTURES / (name + ".java")), *test_args], cwd)
+                         runner, *test_args], cwd)
         shutil.rmtree(temporary)
 
 
@@ -317,6 +586,26 @@ def queue_limits(ctx):
             raise Failure(f"{name}: queue limit regression did not pass")
 
 
+def ipv4_fallback(ctx):
+    classes = ctx.out / "ipv4-classes"
+    javac(ctx, "compile-ipv4", ctx.jars, classes, fixtures(("Ipv4FallbackRegression", "MixinIpv4FallbackMain", "RegressionRunner")))
+    helper = ctx.out / "ipv4-fallback-verification.jar"
+    probe_jar(classes, helper, "Ipv4FallbackRegression", ["MixinIpv4FallbackMain"])
+    for name, ipv6 in IPV4_RUNS:
+        runtime = server_dir(ctx, ctx.out / "runtime" / name, helper)
+        run(ctx, name, [ctx.java_home / "bin/java", "-Xmx1g", "-XX:MaxDirectMemorySize=256m",
+                        "--enable-native-access=ALL-UNNAMED", "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED",
+                        "-Djava.awt.headless=true", "-Djoml.nounsafe=true", *(() if ipv6 else IPV4_ONLY),
+                        f"-Dipv4-fallback.ipv6={str(ipv6).lower()}",
+                        "-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"],
+            runtime)
+        if read_json(runtime / "ipv4-fallback-result.json").get("status") != "passed":
+            raise Failure(f"{name}: IPv4 fallback regression did not pass")
+        warned = IPV4_WARNING in (ctx.out / "logs" / (name + ".log")).read_text(errors="replace")
+        if warned == ipv6:
+            raise Failure(f"{name}: the QUIC transport {'warned' if warned else 'did not warn'} that IPv6 is not available")
+
+
 def server_version(path):
     with zipfile.ZipFile(path) as jar:
         for line in jar.read("META-INF/MANIFEST.MF").decode().splitlines():
@@ -325,19 +614,11 @@ def server_version(path):
     return path.name
 
 
-def hytale_line(server):
-    major, minor = map(int, server_version(server).split("-")[0].split(".")[:2])
-    return "V08" if (major, minor) >= (0, 8) else "V07"
-
-
-def listed_mixins(ctx):
-    with zipfile.ZipFile(ctx.refixes) as jar:
-        mixins = [config["package"] + "." + name
-                  for config in (json.loads(jar.read(entry)) for entry in json.loads(jar.read("manifest.json"))["Mixins"])
-                  for name in config.get("mixins", [])]
-    if not mixins:
-        raise Failure(f"no mixins listed in {ctx.refixes}")
-    return mixins
+def checked_mixins(report, jar):
+    listed = {mixin for config in report["configs"] if config["source"] == jar for mixin in config["mixins"]}
+    skipped = {skip["mixin"] for skip in report["conditionSkips"] if skip["source"] == jar
+               and skip["kind"] == "condition" and skip["method"] is None and skip["field"] is None}
+    return len(listed - skipped)
 
 
 def source_index(root):
@@ -355,7 +636,7 @@ def source_index(root):
 
 def method_source(index, code):
     path = index.get(code.get("source") or "")
-    if path is None or code["first"] < 0:
+    if path is None or code.get("first") is None:
         return None
     lines = path.read_text(errors="replace").splitlines()
     first, last = code["first"] - 1, min(code["last"], len(lines))
@@ -419,21 +700,43 @@ def nearest(member):
 
 def worksheet(ctx):
     baseline = ctx.args.baseline_server_jar.expanduser().resolve()
-    mixins = listed_mixins(ctx)
     old_index, new_index = source_index(ctx.args.source_old), source_index(ctx.args.source_new)
+    runtime = ctx.out / "runtime"
+    (runtime / "earlyplugins").mkdir(parents=True)
+    shutil.copy2(ctx.refixes, runtime / "earlyplugins" / "Refixes.jar")
+    report_path = ctx.out / "report.json"
+    run(ctx, "check-mixins", [ctx.java_home / "bin/java", "-Xmx2g", "-jar", ctx.hyinit, "--check-mixins",
+                              f"--report={report_path}", "--server-jar", ctx.server], runtime, codes=(0, 1))
+    report = read_json(report_path)
+    check = next((check for check in report["fingerprintChecks"] if check["jar"] == "Refixes.jar"), None)
+    if check is None or check["status"] != "compared" or check["usedMembers"] != "checked":
+        raise Failure(f"Hyinit did not compare the fingerprints of {ctx.refixes}, inspect {report_path}")
+    changes = {}
+    for change in report["check"]["fingerprints"]:
+        if change["jar"] == "Refixes.jar" and change["class"] is not None:
+            changes.setdefault((change["mixin"], change["class"], change["member"]), change)
+    changes_path = ctx.out / "changes.tsv"
+    changes_path.write_text("".join(
+        "\t".join((mixin, target, member or "", change["kind"], change["status"])) + "\n"
+        for (mixin, target, member), change in changes.items()))
     classes = ctx.out / "worksheet-classes"
-    javac(ctx, "compile-worksheet", [ctx.hyinit, ctx.refixes], classes, fixtures(("TargetDrift", "PortingWorksheet")))
+    javac(ctx, "compile-worksheet", [ctx.hyinit, ctx.refixes], classes, fixtures(("PortingWorksheet",)))
     data_path = ctx.out / "worksheet.json"
     classpath = os.pathsep.join(map(str, (classes, ctx.hyinit, ctx.refixes, baseline)))
-    run(ctx, "worksheet", [ctx.java_home / "bin/java", "-Xmx1g", "-cp", classpath, "local.refixes.drift.PortingWorksheet",
-                           ctx.refixes, baseline, ctx.server, data_path, *mixins], ctx.out)
-    data = json.loads(data_path.read_text())
+    run(ctx, "worksheet", [ctx.java_home / "bin/java", "-Xmx1g", "-cp", classpath,
+                           "local.refixes.worksheet.PortingWorksheet", ctx.refixes, baseline, ctx.server, changes_path,
+                           data_path], ctx.out)
+    data = read_json(data_path)
     entries = sorted(data["mixins"], key=lambda entry: (entry["switch"] or "~", entry["mixin"]))
     count = sum(len(entry["members"]) for entry in entries)
     source = "Java source" if old_index else "normalized bytecode"
-    lines = [f"# Porting worksheet, Hytale {data['baseline']} to {data['current']}", "",
-             f"{len(entries)} of {data['checked']} mixins of Hytale {data['baseline']} have {count} changed or missing "
-             f"target members. Diffs show {source}.", ""]
+    lines = [f"# Porting worksheet, Hytale {data['baseline']} to {report['hytaleVersion']}", "",
+             f"{len(entries)} of {checked_mixins(report, 'Refixes.jar')} mixins on Hytale {report['hytaleVersion']} "
+             f"have {count} changed or missing target members. Diffs show {source}.", ""]
+    compared = sorted({change["baseline"] for change in changes.values()} - {None, data["baseline"]})
+    if compared:
+        lines += [f"Hyinit compared the fingerprints of Hytale {', '.join(compared)}, the diffs show the changes since "
+                  f"Hytale {data['baseline']}.", ""]
     current_switch = object()
     for entry in entries:
         if entry["switch"] != current_switch:
@@ -441,25 +744,25 @@ def worksheet(ctx):
             lines += [f"## {current_switch or 'No switch'}", ""]
         lines += [f"### {entry['mixin']}", "", "Targets: " + ", ".join(f"`{name}`" for name in entry["targets"]), ""]
         for injector in entry["injectors"]:
-            at = "".join(f", at `{point}`" for point in injector["at"])
+            at = "".join(f", at `{at_text(point)}`" for point in injector["at"])
             methods = ", ".join(f"`{method}`" for method in injector["methods"])
             lines.append(f"- @{injector['annotation']} `{injector['handler']}` on {methods}{at}")
         lines.append("")
         for member in entry["members"]:
-            moved = f", moved to `{member['movedTo']}`" if member.get("movedTo") else ""
-            lines += [f"#### {member['kind']} `{member['member']}` {member['status']}{moved}", "",
-                      f"In `{member['target']}`.", ""]
-            if member["kind"] == "class":
+            lines += [f"#### {member['kind']} `{member['member'] or member['class']}` {member['status']}", "",
+                      f"In `{member['class']}`.", ""]
+            if "classCandidates" in member:
                 lines += ["Classes with the same name: " + (", ".join(f"`{name}`" for name in member["classCandidates"])
                                                           or "none"), ""]
+            if "old" not in member:
                 continue
-            if member["status"] == "changed":
+            if member["status"] == "changed" or member["new"]:
                 for diff in member_diff(member, old_index, new_index):
                     lines += ["```diff", diff.rstrip("\n"), "```", ""]
                 continue
             for code in member["old"]:
                 text, kind = member_text(code, old_index)
-                lines += [f"Old {code['name']}{code.get('desc', '')}:", "", "```" + ("java" if kind == "java" else ""),
+                lines += [f"Old {code['name']}{code['desc']}:", "", "```" + ("java" if kind == "java" else ""),
                           "".join(text).rstrip("\n"), "```", ""]
             for code in member.get("sameName", []):
                 text, kind = member_text(code, new_index)
@@ -473,31 +776,44 @@ def worksheet(ctx):
     print(f"{len(entries)} mixins with {count} changed or missing members, worksheet {sheet}")
 
 
+def at_text(point):
+    text = point["value"] + (f" {point['target']}" if point["target"] else "")
+    text += f" ordinal {point['ordinal']}" if point["ordinal"] is not None else ""
+    return text + (f" shift {point['shift']}" if point["shift"] else "")
+
+
 def live(ctx):
     assets = ctx.args.assets.expanduser().resolve()
     if not (assets.is_dir() or zipfile.is_zipfile(assets)):
         raise Failure(f"assets must be a directory or ZIP: {assets}")
     runtime = server_dir(ctx, ctx.out / "runtime")
+    switches = runtime / "mods" / "IroriPowered_Refixes" / "Refixes.json"
+    switches.parent.mkdir(parents=True)
+    switches.write_text(json.dumps({"Mixins": {"Correctness": {"MountPlugn": False}}}) + "\n")
     for world, plugin in (("default", {}), (LIVE_WORLD, {"Instance": LIVE_INSTANCE})):
         config = runtime / "universe" / "worlds" / world / "config.json"
         config.parent.mkdir(parents=True)
         config.write_text(json.dumps({"WorldGen": {"Type": "Flat"}, "Plugin": plugin}, indent=2) + "\n")
     loaded = r"Chunk 5, 7:\n(?:\t.*\n)*\t.*Section 0:"
-    unloaded = [r'Unloaded chunk at 5, 7 in "default"!']
-    if hytale_line(ctx.server) == "V08":
-        unloaded.append(r"Unloaded \d+ sections of chunk 5, 7 in default held by chunk loader 'live'")
-    steps = (
-        ("boot", None, False, ["Hytale Server Booted!"]),
-        ("shared instance world left to Hytale", None, False,
-         [f"Hytale is already removing shared instance world '{LIVE_WORLD}', leaving it to Hytale",
-          "No shared instance worlds to unload"]),
-        ("Hytale removes the shared instance world", None, False, [f"Removing individual world: {LIVE_WORLD}"]),
-        ("chunk loader added", "chunkloader add --world=default --x=5 --z=7 --label=live", False,
-         [r"Added chunk loader at 5, 7 \(live\)"]),
-        ("chunk loader column loaded", "chunk info 5 7 --world=default", True, [loaded]),
-        ("chunk unload of the chunk loader column", "chunk unload 5 7 --world=default", False, unloaded),
-        ("chunk loader column loaded again", "chunk info 5 7 --world=default", True, [loaded]),
-    )
+    steps = [("boot", None, False, ["Hytale Server Booted!"])]
+
+    def selected(text, mixin):
+        return f"[Refixes]   - [x] {mixin}\n" in text
+
+    def later_steps(text):
+        if selected(text, "MixinSharedInstanceStartup"):
+            left = [f"Hytale is already removing shared instance world '{LIVE_WORLD}', leaving it to Hytale",
+                    "No shared instance worlds to unload"]
+            yield "shared instance world left to Hytale", None, False, left
+        yield "Hytale removes the shared instance world", None, False, [f"Removing individual world: {LIVE_WORLD}"]
+        yield ("chunk loader added", "chunkloader add --world=default --x=5 --z=7 --label=live", False,
+               [r"Added chunk loader at 5, 7 \(live\)"])
+        yield "chunk loader column loaded", "chunk info 5 7 --world=default", True, [loaded]
+        unload = "chunk unload 5 7 --world=default --confirm"
+        unloaded = [r'Unloaded (chunk at|\d+ sections? of chunk) 5, 7 in "default"']
+        yield "chunk unload of the chunk loader column", unload, False, unloaded
+        yield "chunk loader column loaded again", "chunk info 5 7 --world=default", True, [loaded]
+
     command = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m",
                f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}", "-Djava.awt.headless=true",
                "-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry",
@@ -512,7 +828,10 @@ def live(ctx):
                                    stderr=subprocess.STDOUT, start_new_session=True)
         LIVE.append(process)
         try:
-            for label, send, repeat, patterns in steps:
+            index = 0
+            while index < len(steps):
+                label, send, repeat, patterns = steps[index]
+                index += 1
                 if failures:
                     break
                 offset = log_path.stat().st_size if send else 0
@@ -523,6 +842,8 @@ def live(ctx):
                     missing = [pattern for pattern in patterns if not re.search(pattern, text)]
                     if not missing:
                         print(f"[live] PASS {label}", flush=True)
+                        if label == "boot":
+                            steps += later_steps(text)
                         break
                     if process.poll() is not None or time.monotonic() > deadline:
                         failures.append(f"{label}: the log has no {missing[0]!r}")
@@ -551,11 +872,19 @@ def live(ctx):
         failures.append(f"{LIVE_WORLD} was removed {removals} times")
     if process.returncode != 0 or "Shutdown completed!" not in text:
         failures.append(f"no clean boot and stop, exit code {process.returncode}")
+    unknown = "Refixes.json: Ignored unknown settings that stay in the file: Mixins.Correctness.MountPlugn"
+    if unknown not in text:
+        failures.append("the console does not name the unknown setting in Refixes.json")
+    server_logs = sorted((runtime / "logs").glob("*_server.log"))
+    if not any(unknown in path.read_text(errors="replace") for path in server_logs):
+        failures.append("the server log file does not name the unknown setting in Refixes.json")
     if failures:
         raise Failure(". ".join(failures) + f". Inspect {log_path}")
 
 
-COMMANDS = {"apply": apply, "regressions": regressions, "queue-limits": queue_limits, "worksheet": worksheet,
+COMMANDS = {"apply": apply, "regressions": regressions, "queue-limits": queue_limits, "ipv4-fallback": ipv4_fallback,
+            "backports": backports, "save-concurrency": save_concurrency, "world-reuse": world_reuse,
+            "restored": restored, "worksheet": worksheet,
             "live": live}
 
 
@@ -593,7 +922,8 @@ def main():
             hashes[str(path)] = hashlib.file_digest(stream, "sha256").hexdigest()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     failed = []
-    for command in [name for name in COMMANDS if name not in ("worksheet", "live")] if args.command == "all" else (args.command,):
+    skipped = ("worksheet", "live") if args.assets else ("worksheet", "live", "backports", "save-concurrency", "world-reuse", "restored")
+    for command in [name for name in COMMANDS if name not in skipped] if args.command == "all" else (args.command,):
         out = output / command
         try:
             out.mkdir()

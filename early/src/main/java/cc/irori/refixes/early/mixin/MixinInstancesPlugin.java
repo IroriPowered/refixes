@@ -3,6 +3,7 @@ package cc.irori.refixes.early.mixin;
 import cc.irori.refixes.early.EarlyOptions;
 import cc.irori.refixes.early.util.SharedInstanceConstants;
 import cc.irori.refixes.early.util.SharedInstanceGates;
+import cc.irori.refixes.early.util.SharedInstancePrefixes;
 import com.hypixel.hytale.builtin.instances.InstancesPlugin;
 import com.hypixel.hytale.builtin.instances.config.InstanceWorldConfig;
 import com.hypixel.hytale.server.core.universe.Universe;
@@ -16,7 +17,6 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
 @Mixin(InstancesPlugin.class)
@@ -34,7 +34,9 @@ public abstract class MixinInstancesPlugin {
             require = 1,
             allow = 1)
     private String refixes$sharedWorldKey(String authoredKey, @Local(argsOnly = true, ordinal = 0) String name) {
-        if (!EarlyOptions.SHARED_INSTANCES_STORAGE_AVAILABLE.get() || authoredKey != null || refixes$isExcluded(name)) {
+        if (!EarlyOptions.SHARED_INSTANCES_STORAGE_AVAILABLE.get()
+                || authoredKey != null
+                || !SharedInstancePrefixes.isShared(name)) {
             return authoredKey;
         }
         return SharedInstanceConstants.SHARED_INSTANCE_PREFIX + InstancesPlugin.safeName(name);
@@ -84,7 +86,7 @@ public abstract class MixinInstancesPlugin {
                 return next;
             });
         }
-        if (!EarlyOptions.SHARED_INSTANCES_STORAGE_AVAILABLE.get() || refixes$isExcluded(name)) {
+        if (!EarlyOptions.SHARED_INSTANCES_STORAGE_AVAILABLE.get() || !SharedInstancePrefixes.isShared(name)) {
             return original.call(pendingSpawns, worldKey, create);
         }
         InstanceWorldConfig instanceConfig = InstanceWorldConfig.get(config);
@@ -103,15 +105,5 @@ public abstract class MixinInstancesPlugin {
             return future;
         };
         return original.call(pendingSpawns, worldKey, load);
-    }
-
-    @Unique
-    private static boolean refixes$isExcluded(String name) {
-        for (String prefix : EarlyOptions.SHARED_INSTANCES_EXCLUDED_PREFIXES.get()) {
-            if (name.startsWith(prefix)) {
-                return true;
-            }
-        }
-        return false;
     }
 }

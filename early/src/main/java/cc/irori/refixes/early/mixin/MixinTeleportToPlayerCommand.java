@@ -15,19 +15,6 @@ import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/**
- * Guards the deferred teleport-history append in the built-in /tp <player> command.
- *
- * Race condition: the lambda's preceding store.addComponent(ref, Teleport, ...) call
- * triggers a cross-world move when source and target worlds differ. The move nulls the
- * source ref's archetypeChunk before this lambda completes, so the subsequent
- * store.ensureAndGetComponent(ref, TeleportHistory.getComponentType()) NPEs on
- * archetypeChunk.__internal_getComponent(...). A HEAD ref.isValid() check is insufficient
- * because invalidation happens mid-lambda.
- *
- * If the lookup or append would fail, the player has already left this world; skipping the
- * history entry is the correct behavior (the teleport itself has already succeeded).
- */
 @Mixin(TeleportToPlayerCommand.class)
 public class MixinTeleportToPlayerCommand {
 
@@ -41,14 +28,10 @@ public class MixinTeleportToPlayerCommand {
                                     "Lcom/hypixel/hytale/component/Store;ensureAndGetComponent(Lcom/hypixel/hytale/component/Ref;Lcom/hypixel/hytale/component/ComponentType;)Lcom/hypixel/hytale/component/Component;"))
     private static Component refixes$safeEnsureHistory(
             Store<?> store, Ref<?> ref, ComponentType<?, ?> type, Operation<Component> original) {
-        if (ref == null || !ref.isValid()) {
+        if (!ref.isValid()) {
             return null;
         }
-        try {
-            return original.call(store, ref, type);
-        } catch (NullPointerException e) {
-            return null;
-        }
+        return original.call(store, ref, type);
     }
 
     @WrapWithCondition(

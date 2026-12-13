@@ -12,6 +12,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.hypixel.hytale.assetstore.AssetRegistry;
 import com.hypixel.hytale.lib.quiche.QuicheChannel;
+import com.hypixel.hytale.lib.quiche.QuicheNative;
 import com.hypixel.hytale.protocol.NetworkChannel;
 import com.hypixel.hytale.protocol.ToClientPacket;
 import com.hypixel.hytale.protocol.io.PacketIO;
@@ -27,6 +28,7 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.util.AttributeKey;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -46,11 +48,11 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
 public final class QueueLimitsRegression {
-    private static final long CONFIGURED_BYTES = 8192L;
+    private static final long CONFIGURED_BYTES = 4_194_304L;
     private static final int HEADER_BYTES = PacketIO.PACKET_HEADER_SIZE;
     private static final int TIMEOUT_SECONDS = 10;
     private static final int CONCURRENT_ROUNDS = 3;
-    private static final long STALL_PART_BYTES = 131_072L;
+    private static final long STALL_PART_BYTES = 458_752L;
     private static final long WRITER_PAUSE_NANOS = 20_000L;
     private static String check = "entry";
 
@@ -63,6 +65,10 @@ public final class QueueLimitsRegression {
                             .equals("cc.irori.hyinit.mixin.HyinitClassLoader"),
                     "The fixture did not enter the real Hyinit classloader");
             assertConfigTable();
+            check = "mixin-handlers";
+            mixinHandler(CommonAssetModule.class, "refixes$paceAssetBroadcast");
+            mixinHandler(QuicheChannel.class, "refixes$accountCloseAdd");
+            mixinHandler(QuicheChannel.class, "refixes$accountPoll");
             check = "startup-limits";
             OutgoingQueueLimits active = EarlyOptions.outgoingQueueLimits();
             long maxBytes = Long.getLong("queue-limits.maxBytes", CONFIGURED_BYTES);
@@ -88,6 +94,7 @@ public final class QueueLimitsRegression {
             } else {
                 assertNettyBoundary();
                 assertQuicheBoundary();
+                assertQuicheStoppedStream();
                 if (broadcastWait != 0L) {
                     assertConcurrentNettyBroadcasts();
                     assertConcurrentQuicheBroadcasts();
@@ -128,7 +135,13 @@ public final class QueueLimitsRegression {
         expectWait(broadcastWait(Long.MAX_VALUE), Long.MAX_VALUE);
         expectStall(broadcastStall(0L), 0L);
         expectStall(broadcastStall(Long.MAX_VALUE), Long.MAX_VALUE);
-        expect(early(1L, 1L), 1L, 1);
+        expect(early(1L, 1L), OutgoingQueueLimits.MIN_MAX_BYTES, 1);
+        expect(early(OutgoingQueueLimits.MIN_MAX_BYTES - 1, null), OutgoingQueueLimits.MIN_MAX_BYTES, defaultPackets);
+        require(OutgoingQueueLimits.minimumNote(early(8192L, null)) != null,
+                "A byte limit below one asset part was not named at startup");
+        require(OutgoingQueueLimits.minimumNote(early(0L, null)) == null
+                        && OutgoingQueueLimits.minimumNote(early(OutgoingQueueLimits.MIN_MAX_BYTES, null)) == null,
+                "A byte limit of no limit or one asset part was named as too small");
         expect(early(0L, null), Long.MAX_VALUE, defaultPackets);
         expect(early(0L, 0L), Long.MAX_VALUE, Integer.MAX_VALUE);
         expect(early(Long.MAX_VALUE, (long) Integer.MAX_VALUE), Long.MAX_VALUE, Integer.MAX_VALUE);
@@ -247,11 +260,7 @@ public final class QueueLimitsRegression {
 
     private static void runBroadcast(ToClientPacket[] asset, Consumer<ToClientPacket[]> write) {
         try {
-            Method handler = Arrays.stream(CommonAssetModule.class.getDeclaredMethods())
-                    .filter(method -> method.getName().contains("refixes$paceAssetBroadcast"))
-                    .findFirst()
-                    .orElseThrow(() -> new AssertionError("The asset broadcast hook was not applied"));
-            handler.setAccessible(true);
+            Method handler = mixinHandler(CommonAssetModule.class, "refixes$paceAssetBroadcast");
             Operation<Void> original = arguments -> {
                 write.accept((ToClientPacket[]) arguments[1]);
                 return null;
@@ -260,6 +269,17 @@ public final class QueueLimitsRegression {
         } catch (Exception failure) {
             throw new IllegalStateException(failure);
         }
+    }
+
+    private static Method mixinHandler(Class<?> owner, String name) {
+        List<Method> handlers = Arrays.stream(owner.getDeclaredMethods())
+                .filter(method -> method.getName().endsWith(name))
+                .toList();
+        require(handlers.size() == 1,
+                owner.getSimpleName() + " has " + handlers.size() + " methods that end in " + name + ", expected one: "
+                        + handlers.stream().map(Method::getName).toList());
+        handlers.get(0).setAccessible(true);
+        return handlers.get(0);
     }
 
     private static void assertNettyStall(long stallMs, long waitMs) throws Exception {
@@ -402,6 +422,48 @@ public final class QueueLimitsRegression {
                     "Quiche did not deliver the asset to a client that kept draining");
             requireExempt(fixture.budget, 0L, 0, "An asset that fit under the limits was counted as exempt");
         }
+    }
+
+    private static void assertQuicheStoppedStream() throws Exception {
+        check = "quiche-native-stopped-stream";
+        MemorySegment config = QuicheNative.configNew(1);
+        try (Arena arena = Arena.ofConfined(); QuicheFixture fixture = new QuicheFixture()) {
+            MemorySegment local = arena.allocate(QuicheNative.SOCKADDR_STORAGE_LAYOUT);
+            MemorySegment peer = arena.allocate(QuicheNative.SOCKADDR_STORAGE_LAYOUT);
+            QuicheNative.setSockaddrStorageFamily(local, 2);
+            QuicheNative.setSockaddrStorageFamily(peer, 2);
+            MemorySegment connection = QuicheNative.connect(
+                    arena.allocateFrom("localhost"), arena.allocate(16), 16, local, 16, peer, 16, config);
+            require(!MemorySegment.NULL.equals(connection), "libquiche did not create a client connection");
+            try {
+                uniqueField(QuicheChannel.class, "refixes$sentData").setBoolean(fixture.channel, true);
+                Field writable = QuicheChannel.class.getDeclaredField("writable");
+                writable.setAccessible(true);
+                ((AtomicBoolean) writable.get(fixture.channel)).set(false);
+                Method probe = mixinHandler(QuicheChannel.class, "refixes$probeAfterRecv");
+                require((Boolean) probe.invoke(fixture.channel, connection),
+                        "The probe did not report the unusable required stream");
+                require(uniqueField(QuicheChannel.class, "refixes$sendDead").getBoolean(fixture.channel),
+                        "The probe did not stop sending on the unusable stream");
+                MemorySegment out = arena.allocate(1500);
+                QuicheNative.connSend(connection, out, out.byteSize(), arena.allocate(QuicheNative.SEND_INFO_LAYOUT));
+                require(QuicheNative.connIsClosed(connection), "The probe did not close the connection");
+                require(!(Boolean) probe.invoke(fixture.channel, connection), "A dead stream was probed again");
+            } finally {
+                QuicheNative.connFree(connection);
+            }
+        } finally {
+            QuicheNative.configFree(config);
+        }
+    }
+
+    private static Field uniqueField(Class<?> owner, String name) {
+        List<Field> fields = Arrays.stream(owner.getDeclaredFields())
+                .filter(field -> field.getName().endsWith(name))
+                .toList();
+        require(fields.size() == 1, owner.getSimpleName() + " has " + fields.size() + " fields that end in " + name);
+        fields.get(0).setAccessible(true);
+        return fields.get(0);
     }
 
     private static void assertQuicheBoundary() throws Exception {
@@ -815,11 +877,7 @@ public final class QueueLimitsRegression {
 
         private boolean closeAdd(ToClientPacket packet) throws Exception {
             ConcurrentLinkedQueue<ToClientPacket> queue = queue();
-            Method handler = Arrays.stream(QuicheChannel.class.getDeclaredMethods())
-                    .filter(method -> method.getName().contains("refixes$accountCloseAdd"))
-                    .findFirst()
-                    .orElseThrow();
-            handler.setAccessible(true);
+            Method handler = mixinHandler(QuicheChannel.class, "refixes$accountCloseAdd");
             Operation<Boolean> original = arguments -> queue.add((ToClientPacket) arguments[1]);
             return (Boolean) handler.invoke(channel, queue, packet, original);
         }
@@ -830,11 +888,7 @@ public final class QueueLimitsRegression {
 
         private List<ToClientPacket> drain(int limit) throws Exception {
             ConcurrentLinkedQueue<ToClientPacket> queue = queue();
-            Method handler = Arrays.stream(QuicheChannel.class.getDeclaredMethods())
-                    .filter(method -> method.getName().contains("refixes$accountPoll"))
-                    .findFirst()
-                    .orElseThrow();
-            handler.setAccessible(true);
+            Method handler = mixinHandler(QuicheChannel.class, "refixes$accountPoll");
             Operation<Object> original = arguments -> queue.poll();
             List<ToClientPacket> drained = new ArrayList<>();
             for (Object packet; drained.size() < limit && (packet = handler.invoke(channel, queue, original)) != null; )

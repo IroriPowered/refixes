@@ -3,11 +3,11 @@ package cc.irori.refixes;
 import cc.irori.refixes.command.ChunkLoaderCommand;
 import cc.irori.refixes.command.PatchCountersCommand;
 import cc.irori.refixes.component.TickThrottled;
+import cc.irori.refixes.config.UnknownConfigKeys;
 import cc.irori.refixes.config.impl.AiTickThrottlerConfig;
 import cc.irori.refixes.config.impl.ChunkLoaderConfig;
 import cc.irori.refixes.config.impl.CompatibilityConfig;
 import cc.irori.refixes.config.impl.CorrectnessConfig;
-import cc.irori.refixes.config.impl.CylinderVisibilityConfig;
 import cc.irori.refixes.config.impl.DiagnosticsConfig;
 import cc.irori.refixes.config.impl.EarlyConfig;
 import cc.irori.refixes.config.impl.EntityDespawnTimerConfig;
@@ -22,15 +22,17 @@ import cc.irori.refixes.config.impl.SharedInstanceConfig;
 import cc.irori.refixes.config.impl.TickThrottledCleanupConfig;
 import cc.irori.refixes.config.impl.TuningConfig;
 import cc.irori.refixes.config.impl.UnknownBlockCleanerConfig;
+import cc.irori.refixes.config.impl.WatchdogConfig;
 import cc.irori.refixes.early.EarlyOptions;
 import cc.irori.refixes.early.accessor.ChunkGridAccess;
 import cc.irori.refixes.early.accessor.ChunkStoreAccess;
-import cc.irori.refixes.early.util.ChunkLoaderColumns;
 import cc.irori.refixes.early.util.PathfindingBudget;
 import cc.irori.refixes.early.util.RefixesScheduler;
 import cc.irori.refixes.jfr.RefixesEvents;
 import cc.irori.refixes.listener.ChunkLoaderWorldListener;
+import cc.irori.refixes.listener.CrashRecoveryNotice;
 import cc.irori.refixes.listener.SharedInstanceBootUnloader;
+import cc.irori.refixes.listener.SharedInstanceStartupReport;
 import cc.irori.refixes.listener.UnknownBlockCleaner;
 import cc.irori.refixes.service.AiTickThrottlerService;
 import cc.irori.refixes.service.ChunkLoaderService;
@@ -49,8 +51,11 @@ import cc.irori.refixes.system.EntityDespawnTimerSystem;
 import cc.irori.refixes.system.SharedInstanceChunkSaveSkipSystem;
 import cc.irori.refixes.system.SharedInstancePersistenceSystem;
 import cc.irori.refixes.util.Early;
+import cc.irori.refixes.util.EarlyState;
+import cc.irori.refixes.util.ExactVersion;
 import cc.irori.refixes.util.Logs;
-import cc.irori.refixes.version.HytaleVersion;
+import cc.irori.refixes.version.HytaleVersions;
+import com.hypixel.hytale.codec.ExtraInfo;
 import com.hypixel.hytale.component.ComponentType;
 import com.hypixel.hytale.event.EventPriority;
 import com.hypixel.hytale.logger.HytaleLogger;
@@ -61,9 +66,11 @@ import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.events.RemoveWorldEvent;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
-import com.hypixel.hytale.server.core.util.Config;
+import com.hypixel.hytale.server.core.util.BsonUtil;
+import com.hypixel.hytale.sneakythrow.SneakyThrow;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nonnull;
 
 public class Refixes extends JavaPlugin {
@@ -72,7 +79,7 @@ public class Refixes extends JavaPlugin {
 
     private static Refixes instance;
 
-    private final Config<RefixesConfig> config;
+    private UnknownConfigKeys.Snapshot startupConfig;
     private final List<String> fixSummary = new ArrayList<>();
 
     private ComponentType<EntityStore, TickThrottled> tickThrottledComponent;
@@ -83,6 +90,7 @@ public class Refixes extends JavaPlugin {
     private AiTickThrottlerService aiTickThrottler;
     private ChunkLoaderService chunkLoaderService;
     private IdleWorldPauseService idleWorldPauseService;
+    private CrashRecoveryNotice crashRecoveryNotice;
     private final java.nio.file.Path dataDirectory;
     private AutoCloseable pathfindingDeferralsGauge;
 
@@ -90,21 +98,54 @@ public class Refixes extends JavaPlugin {
         super(init);
         instance = this;
         dataDirectory = init.getDataDirectory();
-        config = withConfig(RefixesConfig.get().getCodec());
+    }
+
+    @Override
+    public CompletableFuture<Void> preLoad() {
+        return CompletableFuture.runAsync(SneakyThrow.sneakyRunnable(() -> startupConfig = UnknownConfigKeys.decode(
+                dataDirectory.resolve("config.json"), RefixesConfig.get().getCodec())));
     }
 
     @Override
     protected void setup() {
         if (Early.isEnabled()) EarlyOptions.SHARED_INSTANCES_STORAGE_AVAILABLE.setSupplier(() -> false);
-        config.load().join();
-        config.save().join();
+        logEarlyState();
+        UnknownConfigKeys.Report report = UnknownConfigKeys.report(startupConfig);
+        startupConfig = null;
+        java.nio.file.Path pendingNotice = dataDirectory.resolve(CrashRecoveryNotice.PENDING_FILE);
+        List<String> restartFilter = CrashRecoveryNotice.pending(pendingNotice, report.restartFilter());
+        if (restartFilter != null) {
+            crashRecoveryNotice = new CrashRecoveryNotice(restartFilter, pendingNotice);
+            crashRecoveryNotice.registerEvents(this);
+        }
+        if (report.restartFilter() != null && WatchdogConfig.get().getValue(WatchdogConfig.STALL_WORLDS).length == 0) {
+            String[] stallWorlds = CrashRecoveryNotice.stallWorlds(report.restartFilter());
+            WatchdogConfig.get().setValue(WatchdogConfig.STALL_WORLDS, stallWorlds);
+            LOGGER.atWarning().log(
+                    "config.json: Runtime.Diagnostics.Watchdog.StallWorlds is now %s from AutoRestartingWorldFilter,"
+                            + " so the watchdog keeps logging stalls and thread dumps of those worlds",
+                    java.util.Arrays.toString(stallWorlds));
+        }
+        boolean saved = false;
+        try {
+            if (!report.typo()) {
+                BsonUtil.writeDocument(
+                                dataDirectory.resolve("config.json"),
+                                RefixesConfig.get().getCodec().encode(RefixesConfig.get(), new ExtraInfo()))
+                        .join();
+                saved = true;
+            }
+        } finally {
+            for (String line : report.lines(saved)) LOGGER.atWarning().log("config.json: %s", line);
+        }
         PerPlayerHotRadiusService.restoreSavedViewRadius();
 
         if (Early.isEnabled() && EarlyOptions.hasMixinSelection()) {
             if (EarlyOptions.isMixinEnabled("MixinInstancesPlugin")
                     && !CompatibilityConfig.get().getValue(CompatibilityConfig.EXISTING_SHARED_INSTANCES)) {
-                throw new IllegalStateException(
-                        "Shared-instance creation requires Runtime.Compatibility.ExistingSharedInstances");
+                LOGGER.atSevere().log("Mixins.Features.SharedInstances is inactive because"
+                        + " Runtime.Compatibility.ExistingSharedInstances is off. Players get their own instance"
+                        + " worlds as in Hytale.");
             }
             try {
                 registerEarlyOptions();
@@ -112,10 +153,6 @@ public class Refixes extends JavaPlugin {
                 LOGGER.atSevere().withCause(e).log(
                         "Failed to pass config values to the early mixins, they will use their default values.");
             }
-        }
-        if (!Early.isEnabled() || !EarlyOptions.hasMixinSelection()) {
-            LOGGER.atWarning().log("Early patches are off because Refixes was not loaded as an early plugin."
-                    + " Put the Refixes JAR in earlyplugins and start the server with Hyinit to apply them.");
         }
         if (SharedInstanceConfig.get().getValue(SharedInstanceConfig.RESET_ON_EMPTY)
                 && !(Early.isEnabled() && EarlyOptions.isMixinEnabled("MixinInstancesPlugin"))) {
@@ -146,6 +183,9 @@ public class Refixes extends JavaPlugin {
         if (watchdogService != null) {
             watchdogService.registerService();
         }
+        if (crashRecoveryNotice != null) {
+            crashRecoveryNotice.registerService();
+        }
         if (chunkLoaderService != null) {
             Universe.get().getWorlds().values().forEach(chunkLoaderService::loadWorld);
         }
@@ -161,7 +201,6 @@ public class Refixes extends JavaPlugin {
         if (Early.isEnabled()) EarlyOptions.SHARED_INSTANCES_STORAGE_AVAILABLE.setSupplier(() -> false);
         UnknownBlockCleaner.shutdown();
         if (chunkLoaderService != null) {
-            if (Early.hasMixins("MixinChunkUnloadCommand")) ChunkLoaderColumns.set(null);
             chunkLoaderService.shutdown(HytaleServer.get().isShuttingDown());
         }
         if (perPlayerHotRadiusService != null) {
@@ -193,7 +232,6 @@ public class Refixes extends JavaPlugin {
 
     private void registerEarlyOptions() {
         EarlyConfig config = EarlyConfig.get();
-        CylinderVisibilityConfig cylinderVisibilityConfig = CylinderVisibilityConfig.get();
         SharedInstanceConfig sharedInstanceConfig = SharedInstanceConfig.get();
 
         EarlyOptions.MAX_SECTIONS_PER_SECOND.setSupplier(() -> config.getValue(EarlyConfig.MAX_SECTIONS_PER_SECOND));
@@ -206,9 +244,8 @@ public class Refixes extends JavaPlugin {
         EarlyOptions.VANILLA_KEEP_SPAWN_LOADED.setSupplier(
                 () -> config.getValue(EarlyConfig.VANILLA_KEEP_SPAWN_LOADED));
 
-        EarlyOptions.CYLINDER_VISIBILITY_HEIGHT_MULTIPLIER.setSupplier(
-                () -> cylinderVisibilityConfig.getValue(CylinderVisibilityConfig.HEIGHT_MULTIPLIER));
-
+        EarlyOptions.SHARED_INSTANCES_INCLUDED_PREFIXES.setSupplier(
+                () -> sharedInstanceConfig.getValue(SharedInstanceConfig.INCLUDED_PREFIXES));
         EarlyOptions.SHARED_INSTANCES_EXCLUDED_PREFIXES.setSupplier(
                 () -> sharedInstanceConfig.getValue(SharedInstanceConfig.EXCLUDED_PREFIXES));
         EarlyOptions.SHARED_INSTANCES_RESET_ON_EMPTY.setSupplier(
@@ -226,6 +263,7 @@ public class Refixes extends JavaPlugin {
                 () -> config.getValue(EarlyConfig.PATHFINDING_MAX_NODE_EXPANSIONS_PER_TICK));
         EarlyOptions.SHUTDOWN_SAVE_TIMEOUT_SECONDS.setSupplier(
                 () -> config.getValue(EarlyConfig.SHUTDOWN_SAVE_TIMEOUT_SECONDS));
+        EarlyOptions.EXTERNAL_AUTH_FILE.setSupplier(() -> config.getValue(EarlyConfig.EXTERNAL_AUTH_FILE));
 
         EarlyOptions.setAvailable(true);
     }
@@ -246,9 +284,10 @@ public class Refixes extends JavaPlugin {
 
         // Listeners
         UnknownBlockCleanerConfig cleaner = recovery.getValue(RecoveryConfig.UNKNOWN_BLOCK_CLEANER_CONFIG);
-        applyFix(
+        applyExactVersionFix(
                 "Unknown block cleaner",
                 cleaner.getValue(UnknownBlockCleanerConfig.ENABLED),
+                "permanently removes unknown blocks, fluids and items",
                 () -> UnknownBlockCleaner.registerEvents(this));
 
         // Systems
@@ -263,10 +302,16 @@ public class Refixes extends JavaPlugin {
                 despawn.shouldRegisterSystem(),
                 () -> getEntityStoreRegistry().registerSystem(new EntityDespawnTimerSystem()));
         TickThrottledCleanupConfig cleanup = compatibility.getValue(CompatibilityConfig.TICK_THROTTLED_CLEANUP_CONFIG);
-        applyFix(
+        applyExactVersionFix(
                 "Tick-throttled NPC cleanup",
                 cleanup.isEnabled(),
+                "removes components from saved NPCs",
                 () -> getEntityStoreRegistry().registerSystem(new AiTickThrottlerCleanupSystem()));
+        if (cleanup.getValue(TickThrottledCleanupConfig.LEGACY_CLEANUP)) {
+            LOGGER.atWarning().log("Runtime.Compatibility.TickThrottledCleanup.LegacyCleanup is on. It unfreezes every"
+                    + " loading NPC that has a freeze without a Refixes marker, including NPCs frozen with /npc freeze"
+                    + " or by another mod. Turn it off once a save from Refixes 0.2.0 has loaded and saved.");
+        }
 
         // Services
         applyFix(
@@ -319,6 +364,9 @@ public class Refixes extends JavaPlugin {
                     getChunkStoreRegistry().registerSystem(new SharedInstanceChunkSaveSkipSystem());
                     new SharedInstanceBootUnloader().registerEvents(this);
                     EarlyOptions.SHARED_INSTANCES_STORAGE_AVAILABLE.setSupplier(() -> true);
+                    if (EarlyOptions.isMixinEnabled("MixinInstancesPlugin")) {
+                        new SharedInstanceStartupReport().registerEvents(this);
+                    }
                 },
                 "MixinChunkGridAccess",
                 "MixinChunkStoreAccess");
@@ -338,21 +386,65 @@ public class Refixes extends JavaPlugin {
         }
         ChunkLoaderConfig chunkLoader = features.getValue(FeaturesConfig.CHUNK_LOADER_CONFIG);
         applyFix("Chunk loader", chunkLoader.getValue(ChunkLoaderConfig.ENABLED), () -> {
-            chunkLoaderService = HytaleVersion.get().chunkLoaderService(dataDirectory);
+            chunkLoaderService = new ChunkLoaderService(dataDirectory);
             getCommandRegistry().registerCommand(new ChunkLoaderCommand(chunkLoaderService));
             getChunkStoreRegistry().registerSystem(new ChunkLoaderSectionSystem(chunkLoaderService));
             getChunkStoreRegistry().registerSystem(new ChunkLoaderSectionLifecycleSystem(chunkLoaderService));
             getChunkStoreRegistry().registerSystem(new ChunkLoaderSectionLifecycleSystem.Changes(chunkLoaderService));
             getChunkStoreRegistry().registerSystem(new ChunkLoaderSectionLifecycleSystem.Stores(chunkLoaderService));
             new ChunkLoaderWorldListener(chunkLoaderService).registerEvents(this);
-            if (Early.hasMixins("MixinChunkUnloadCommand")) ChunkLoaderColumns.set(chunkLoaderService::getKeptChunks);
             getEventRegistry().registerGlobal(EventPriority.LAST, RemoveWorldEvent.class, event -> {
                 if (!event.isCancelled()) chunkLoaderService.unloadWorld(event.getWorld());
             });
         });
         getCommandRegistry().registerCommand(new PatchCountersCommand());
+        logFixSummary();
+    }
+
+    private void logEarlyState() {
+        LOGGER.atInfo().log("Early patches: %s", EarlyState.describe());
+        if (!Early.isEnabled() || !EarlyOptions.hasMixinSelection()) {
+            LOGGER.atWarning().log("Early patches are off because Refixes was not loaded as an early plugin."
+                    + " Put the Refixes JAR in earlyplugins and start the server with Hyinit to apply them.");
+            return;
+        }
+        List<String> mixins = EarlyOptions.enabledMixins();
+        if (!mixins.isEmpty()) LOGGER.atInfo().log("Selected Mixin classes: %s", String.join(", ", mixins));
+        List<String> changed = EarlyOptions.changedSwitches();
+        if (!changed.isEmpty()) LOGGER.atInfo().log("Changed switches: %s", String.join(", ", changed));
+        List<String> skipped = EarlyOptions.skippedSwitches();
+        if (!skipped.isEmpty()) LOGGER.atWarning().log("Skipped switches: %s", String.join(", ", skipped));
+        for (String note : EarlyOptions.startupNotes()) LOGGER.atWarning().log("%s", note);
+    }
+
+    private void logFixSummary() {
         LOGGER.atInfo().log("=== Refixes runtime patches ===");
         for (String summary : fixSummary) LOGGER.atInfo().log(summary);
+    }
+
+    public static void featureStopped(String name) {
+        Refixes plugin = instance;
+        if (plugin == null) return;
+        int row = plugin.fixSummary.indexOf("  - [x] " + name);
+        if (row < 0) return;
+        plugin.fixSummary.set(row, "  - [ ] " + name + " (STOPPED)");
+        plugin.logFixSummary();
+    }
+
+    private void applyExactVersionFix(String name, boolean apply, String effect, Runnable fix) {
+        if (apply && !ExactVersion.applies()) {
+            String running = HytaleVersions.running();
+            LOGGER.atWarning().log(
+                    "%s is off on this start. It %s, so it runs only on Hytale %s, the versions this Refixes build"
+                            + " was made for. This server runs Hytale %s.%s",
+                    name,
+                    effect,
+                    ExactVersion.targets(),
+                    running == null ? "unknown" : running,
+                    ExactVersion.overridable() ? " OtherServerVersions set to AllPatches turns it on." : "");
+            apply = false;
+        }
+        applyFix(name, apply, fix);
     }
 
     private void applyFix(String name, boolean apply, Runnable fix, String... mixins) {

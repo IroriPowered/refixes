@@ -29,6 +29,9 @@ final class EarlyMetrics {
                 IncidentCounters.QUICHE_QUEUE_LIMIT_DISCONNECTS);
         emit("Corrupt sections quarantined", "MixinBlockSectionSafety", IncidentCounters.SECTIONS_QUARANTINED);
         emit("Section quarantine failures", "MixinBlockSectionSafety", IncidentCounters.QUARANTINE_FAILURES);
+        emit("Invalid NPC moves reset", "MixinMotionControllerBase", IncidentCounters.NPC_MOVES_RESET);
+        emit("Interaction sync gaps skipped", "MixinInteractionChain", IncidentCounters.INTERACTION_SYNC_GAPS_SKIPPED);
+        emit("Invalid collision checks skipped", "MixinCollisionModule", IncidentCounters.COLLISIONS_SKIPPED_NONFINITE);
         if (!PatchCounters.ENABLED) {
             return;
         }

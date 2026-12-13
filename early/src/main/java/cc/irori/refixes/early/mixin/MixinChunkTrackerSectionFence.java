@@ -1,6 +1,5 @@
 package cc.irori.refixes.early.mixin;
 
-import cc.irori.hyinit.api.IfHytale;
 import cc.irori.refixes.early.duck.ChunkTrackerSectionFence;
 import cc.irori.refixes.early.duck.QuicheDrainSignal;
 import cc.irori.refixes.early.duck.TrackedColumnSectionFence;
@@ -14,7 +13,6 @@ import com.hypixel.hytale.server.core.modules.entity.player.ChunkTracker;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.locks.StampedLock;
@@ -144,18 +142,21 @@ public abstract class MixinChunkTrackerSectionFence implements ChunkTrackerSecti
     }
 
     @Inject(
-            method = "lambda$_loadSectionAsync$1",
+            method = "lambda$_loadSectionAsync$0",
             at = @At(value = "INVOKE", target = "Ljava/util/concurrent/locks/StampedLock;unlockWrite(J)V", ordinal = 0),
             require = 1)
-    private void refixes$reloadIfDirty(
-            ObjectArrayList<?> futurePackets,
-            List<?> packets,
+    private void refixes$reloadIfDirtyAfterWrite(
             long chunkIndex,
             @Coerce Object trackedColumn,
             int y,
             com.hypixel.hytale.server.core.universe.PlayerRef playerRef,
-            Void unused,
+            List<?> packets,
             CallbackInfo ci) {
+        refixes$reloadIfDirty(chunkIndex, trackedColumn, y);
+    }
+
+    @Unique
+    private void refixes$reloadIfDirty(long chunkIndex, Object trackedColumn, int y) {
         if (trackedColumns.get(chunkIndex) != trackedColumn) return;
         if (((TrackedColumnSectionFence) trackedColumn).refixes$takeDirty(y)) {
             reloadingSections.add(ChunkUtil.xOfChunkIndex(chunkIndex), y, ChunkUtil.zOfChunkIndex(chunkIndex));
@@ -183,7 +184,6 @@ public abstract class MixinChunkTrackerSectionFence implements ChunkTrackerSecti
         }
     }
 
-    @IfHytale(">=0.8.0-pre.1 || >=0.9.0-0")
     @WrapOperation(
             method = "tick",
             at =

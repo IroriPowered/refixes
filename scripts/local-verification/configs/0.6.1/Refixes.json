@@ -2,7 +2,7 @@
   "OtherServerVersions": "SameMinorVersion",
   "Mixins": {
     "Correctness": {
-      "MountPlugin": true,
+      "MountPlugin": false,
       "PacketAdapters": true,
       "RocksDbFlush": true,
       "WorldGenReload": true,
@@ -76,7 +76,7 @@
       "ModelParticleScale": true
     },
     "Optimizations": {
-      "SpawnManagerRecalc": false,
+      "SpawnManagerRecalc": true,
       "RepulsionTicker": false,
       "RepulsionNeighbors": false,
       "LightNeutralBlocks": false,

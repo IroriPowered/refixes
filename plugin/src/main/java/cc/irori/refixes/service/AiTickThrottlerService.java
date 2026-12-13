@@ -3,11 +3,10 @@ package cc.irori.refixes.service;
 import cc.irori.refixes.component.TickThrottled;
 import cc.irori.refixes.config.impl.AiTickThrottlerConfig;
 import cc.irori.refixes.early.accessor.MotionControllerAccess;
-import cc.irori.refixes.early.util.RefixesScheduler;
 import cc.irori.refixes.early.util.ThrottleOwnership;
 import cc.irori.refixes.jfr.RefixesEvents;
 import cc.irori.refixes.util.Logs;
-import cc.irori.refixes.version.HytaleVersion;
+import cc.irori.refixes.util.ServiceLoop;
 import com.hypixel.hytale.builtin.mounts.NPCMountComponent;
 import com.hypixel.hytale.component.ArchetypeChunk;
 import com.hypixel.hytale.component.CommandBuffer;
@@ -31,8 +30,8 @@ import com.hypixel.hytale.server.core.modules.time.TimeResource;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
-import com.hypixel.hytale.server.core.universe.world.npc.INonPlayerCharacter;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
+import com.hypixel.hytale.server.npc.components.NPCComponent;
 import com.hypixel.hytale.server.npc.components.StepComponent;
 import com.hypixel.hytale.server.npc.movement.controllers.MotionControllerFly;
 import com.hypixel.hytale.server.npc.movement.controllers.MotionControllerWalk;
@@ -48,9 +47,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
@@ -67,6 +68,7 @@ import java.util.concurrent.atomic.LongAdder;
 public class AiTickThrottlerService {
 
     private static final HytaleLogger LOGGER = Logs.logger();
+    private static final long UNFREEZE_WAIT_SECONDS = 10;
     private static final LongAdder FROZE = RefixesEvents.counter("AiTickThrottler froze");
     private static final LongAdder UNFROZE = RefixesEvents.counter("AiTickThrottler unfroze");
     private static final LongAdder BUDGET_EXCEEDED = RefixesEvents.counter("AiTickThrottler budget exceeded");
@@ -79,7 +81,7 @@ public class AiTickThrottlerService {
     private ComponentType<EntityStore, StepComponent> stepType;
     private ComponentType<EntityStore, TickThrottled> tickThrottledType;
     private ComponentType<EntityStore, Player> playerType;
-    private ComponentType<EntityStore, ? extends INonPlayerCharacter> npcEntityType;
+    private ComponentType<EntityStore, NPCComponent> npcEntityType;
     private ComponentType<EntityStore, NPCMountComponent> mountType;
     private ComponentType<EntityStore, MovementStatesComponent> movementStatesType;
     private ComponentType<EntityStore, DeathComponent> deathType;
@@ -95,7 +97,7 @@ public class AiTickThrottlerService {
     private volatile String[] excludedTypesArray;
     private volatile Set<String> excludedTypesSet;
 
-    private ScheduledFuture<?> task;
+    private ServiceLoop task;
     private volatile double lastCycleMs;
     private AutoCloseable throttledGauge;
     private AutoCloseable activeGauge;
@@ -106,20 +108,16 @@ public class AiTickThrottlerService {
     public void registerService() {
         int intervalMs = Math.max(20, AiTickThrottlerConfig.get().getValue(AiTickThrottlerConfig.UPDATE_INTERVAL_MS));
         pollNanos = TimeUnit.MILLISECONDS.toNanos(intervalMs);
-        task = RefixesScheduler.get()
-                .scheduleAtFixedRate(
-                        () -> {
-                            try {
-                                if (resolveComponentTypes()) {
-                                    throttle();
-                                }
-                            } catch (Exception e) {
-                                LOGGER.atSevere().withCause(e).log("Error in AI tick throttler");
-                            }
-                        },
-                        5000,
-                        intervalMs,
-                        TimeUnit.MILLISECONDS);
+        task = ServiceLoop.schedule(
+                "AI tick throttler",
+                () -> {
+                    if (resolveComponentTypes()) {
+                        throttle();
+                    }
+                },
+                this::unregisterService,
+                5000,
+                intervalMs);
         throttledGauge = RefixesEvents.gauge("AiTickThrottler throttled", () -> getThrottledCount());
         activeGauge = RefixesEvents.gauge("AiTickThrottler active", () -> getActiveNpcCount());
         cycleMsGauge = RefixesEvents.gauge("AiTickThrottler cycle ms", () -> lastCycleMs);
@@ -128,7 +126,7 @@ public class AiTickThrottlerService {
     public void unregisterService() {
         stopped = true;
         if (task != null) {
-            task.cancel(false);
+            task.cancel();
             task = null;
         }
         closeQuietly(throttledGauge);
@@ -152,14 +150,32 @@ public class AiTickThrottlerService {
     }
 
     private void unfreezeAllWorld() {
+        List<CompletableFuture<Void>> pending = new ArrayList<>();
         for (World world : Universe.get().getWorlds().values()) {
             WorldState state = worldStates.get(world);
-            if (state != null) {
-                try {
-                    world.execute(() -> unfreezeAll(world, state));
-                } catch (RuntimeException ignored) {
-                }
+            if (state == null) continue;
+            if (world.isInThread()) {
+                unfreezeAll(world, state);
+                continue;
             }
+            try {
+                pending.add(CompletableFuture.runAsync(() -> unfreezeAll(world, state), world));
+            } catch (RuntimeException e) {
+                LOGGER.atWarning().withCause(e).log(
+                        "Could not unfreeze the NPCs that the AI tick throttler froze in world %s", world.getName());
+            }
+        }
+        if (pending.isEmpty()) return;
+        try {
+            CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new))
+                    .get(UNFREEZE_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            LOGGER.atWarning().withCause(e).log(
+                    "The AI tick throttler could not unfreeze all NPCs within %d seconds. Runtime.Compatibility"
+                            + ".TickThrottledCleanup clears the rest when their chunks load",
+                    UNFREEZE_WAIT_SECONDS);
         }
     }
 
@@ -222,13 +238,13 @@ public class AiTickThrottlerService {
                 continue;
             }
             try {
-                world.execute(() -> {
+                world.execute(ServiceLoop.guard(task, () -> {
                     try {
                         processWorld(world, cfg);
                     } finally {
                         state.inProgress.set(false);
                     }
-                });
+                }));
             } catch (RuntimeException e) {
                 state.inProgress.set(false);
             }
@@ -281,8 +297,8 @@ public class AiTickThrottlerService {
         if (stopped || !resolveComponentTypes()) {
             return;
         }
-        INonPlayerCharacter npcEntity = chunk.getComponent(index, npcEntityType);
-        Role role = npcEntity == null ? null : HytaleVersion.get().role(npcEntity);
+        NPCComponent npcEntity = chunk.getComponent(index, npcEntityType);
+        Role role = npcEntity == null ? null : npcEntity.getRole();
         if (role == null) {
             return;
         }
@@ -694,8 +710,8 @@ public class AiTickThrottlerService {
         if (excludeAirborneOrDead && archetypeChunk.getComponent(index, deathType) != null) {
             return true;
         }
-        INonPlayerCharacter npcEntity = archetypeChunk.getComponent(index, npcEntityType);
-        Role role = npcEntity == null ? null : HytaleVersion.get().role(npcEntity);
+        NPCComponent npcEntity = archetypeChunk.getComponent(index, npcEntityType);
+        Role role = npcEntity == null ? null : npcEntity.getRole();
         if ((excludeFlying || excludeAirborneOrDead) && role != null) {
             var controller = role.getActiveMotionController();
             if ((excludeFlying && controller instanceof MotionControllerFly)
@@ -863,7 +879,7 @@ public class AiTickThrottlerService {
             if (stepType == null) stepType = StepComponent.getComponentType();
             if (tickThrottledType == null) tickThrottledType = TickThrottled.getComponentType();
             if (playerType == null) playerType = Player.getComponentType();
-            if (npcEntityType == null) npcEntityType = HytaleVersion.get().npcComponentType();
+            if (npcEntityType == null) npcEntityType = NPCComponent.getComponentType();
             if (mountType == null) mountType = NPCMountComponent.getComponentType();
             if (movementStatesType == null) movementStatesType = MovementStatesComponent.getComponentType();
             if (deathType == null) deathType = DeathComponent.getComponentType();

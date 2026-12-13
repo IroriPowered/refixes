@@ -34,7 +34,10 @@ public abstract class MixinSetupAssetPacing {
             Class<?> eventClass,
             Consumer<?> consumer,
             Operation<EventRegistration<?, ?>> original) {
-        if (eventClass != SendCommonAssetsEvent.class) return original.call(registry, eventClass, consumer);
+        if (eventClass != SendCommonAssetsEvent.class)
+            throw new IllegalStateException("Refixes setup pacing found " + eventClass.getName()
+                    + " where Hytale registered SendCommonAssetsEvent. Update Refixes, or set"
+                    + " Mixins.Correctness.OutgoingQueueLimits to false in mods/IroriPowered_Refixes/Refixes.json");
         return registry.registerAsync(
                 SendCommonAssetsEvent.class, SetupAssetPacing.chain((Consumer<SendCommonAssetsEvent>) consumer));
     }

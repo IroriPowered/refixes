@@ -1,13 +1,14 @@
 package cc.irori.refixes.early.mixin;
 
+import cc.irori.refixes.early.EarlyOptions;
 import cc.irori.refixes.early.RefixesOptions;
 import cc.irori.refixes.early.util.Logs;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.hypixel.hytale.logger.HytaleLogger;
+import com.hypixel.hytale.server.core.HytaleServer;
 import com.hypixel.hytale.server.core.Options;
-import com.hypixel.hytale.server.core.auth.AuthConfig;
-import com.hypixel.hytale.server.core.auth.EncryptedAuthCredentialStoreProvider;
+import com.hypixel.hytale.server.core.auth.AuthCredentialStoreProvider;
 import com.hypixel.hytale.server.core.auth.IAuthCredentialStore;
 import com.hypixel.hytale.server.core.auth.ServerAuthManager;
 import com.hypixel.hytale.server.core.auth.SessionServiceClient;
@@ -16,6 +17,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -26,7 +28,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -47,9 +48,6 @@ public abstract class MixinServerAuthManager {
     public abstract String getSessionToken();
 
     @Shadow
-    public abstract boolean isSingleplayer();
-
-    @Shadow
     public abstract String getIdentityToken();
 
     @Shadow
@@ -57,9 +55,6 @@ public abstract class MixinServerAuthManager {
 
     @Shadow
     private Map<UUID, SessionServiceClient.GameProfile> availableProfiles;
-
-    @Shadow
-    private SessionServiceClient sessionServiceClient;
 
     @Shadow
     private void setExpiryAndScheduleRefresh(Instant expiry) {}
@@ -71,7 +66,8 @@ public abstract class MixinServerAuthManager {
     private static final Gson refixes$GSON = new Gson();
 
     @Unique
-    private static final String refixes$AUTH_FILE = ".hytale-auth.json";
+    private static final java.util.concurrent.atomic.AtomicBoolean refixes$LEGACY_WARNED =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     @Inject(method = "initializeCredentialStore", at = @At("HEAD"), cancellable = true)
     private void refixes$initCredentialStoreForExternalSession(CallbackInfo ci) {
@@ -79,11 +75,11 @@ public abstract class MixinServerAuthManager {
             return;
         }
 
-        // Force encrypted storage for external session to persist tokens
-        EncryptedAuthCredentialStoreProvider encryptedProvider = new EncryptedAuthCredentialStoreProvider();
-        credentialStore.set(encryptedProvider.createStore());
+        AuthCredentialStoreProvider provider = HytaleServer.get().getConfig().getAuthCredentialStoreProvider();
+        credentialStore.set(provider.createStore());
         refixes$LOGGER.atInfo().log(
-                "Auth credential store (external session): Encrypted (forced for token persistence)");
+                "Auth credential store (external session): %s",
+                AuthCredentialStoreProvider.CODEC.getIdFor(provider.getClass()));
 
         IAuthCredentialStore store = credentialStore.get();
 
@@ -202,20 +198,6 @@ public abstract class MixinServerAuthManager {
         return null;
     }
 
-    @ModifyArg(
-            method = "createGameSession",
-            at =
-                    @At(
-                            value = "INVOKE",
-                            target =
-                                    "Lcom/hypixel/hytale/server/core/auth/SessionServiceClient;createGameSession(Ljava/lang/String;Ljava/util/UUID;)Lcom/hypixel/hytale/server/core/auth/SessionServiceClient$GameSessionResponse;",
-                            ordinal = 1),
-            index = 0,
-            require = 1)
-    private String refixes$useRefreshedAccessToken(String accessToken) {
-        return credentialStore.get().getTokens().accessToken();
-    }
-
     @Inject(method = "refreshGameSessionViaOAuth", at = @At("HEAD"), cancellable = true)
     private void refixes$allowExternalSessionRefresh(CallbackInfoReturnable<Boolean> cir) {
         if (getAuthMode() != ServerAuthManager.AuthMode.EXTERNAL_SESSION) {
@@ -229,37 +211,17 @@ public abstract class MixinServerAuthManager {
             return;
         }
 
-        // Retry session creation with exponential backoff to avoid unnecessary OAuth fallback
-        int maxRetries = 3;
-        long baseDelay = 1000;
-        SessionServiceClient.GameSessionResponse newSession = null;
-
-        for (int attempt = 1; attempt <= maxRetries; attempt++) {
-            try {
-                newSession = createGameSession(currentProfile);
-                if (newSession != null) {
-                    break;
-                }
-            } catch (Exception e) {
-                refixes$LOGGER.atWarning().withCause(e).log(
-                        "Game session creation attempt %d/%d failed: %s", attempt, maxRetries, e.getMessage());
-            }
-
-            if (attempt < maxRetries) {
-                long delay = baseDelay * (1L << (attempt - 1));
-                refixes$LOGGER.atInfo().log("Retrying in %dms...", delay);
-                try {
-                    Thread.sleep(delay);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
+        SessionServiceClient.GameSessionResponse newSession;
+        try {
+            newSession = createGameSession(currentProfile);
+        } catch (Exception e) {
+            refixes$LOGGER.atWarning().withCause(e).log("Game session creation failed: %s", e.getMessage());
+            newSession = null;
         }
 
         if (newSession == null) {
-            refixes$LOGGER.atWarning().log(
-                    "Failed to create new game session after %d attempts, falling back to OAuth refresh", maxRetries);
+            refixes$LOGGER.atWarning().log("Failed to create new game session via OAuth for external session");
+            cir.setReturnValue(false);
             return;
         }
 
@@ -365,7 +327,18 @@ public abstract class MixinServerAuthManager {
                 return;
             }
 
-            Path authFile = Paths.get("..", refixes$AUTH_FILE);
+            String configured = EarlyOptions.EXTERNAL_AUTH_FILE.get();
+            if (configured == null || configured.isBlank()) {
+                Path legacy = Paths.get("..", ".hytale-auth.json");
+                if (refixes$LEGACY_WARNED.compareAndSet(false, true) && Files.exists(legacy)) {
+                    refixes$LOGGER.atWarning().log(
+                            "Refreshed tokens are no longer written to %s. Set Early.ExternalAuthFile in"
+                                    + " mods/IroriPowered_Refixes/config.json to that path if your launcher reads it.",
+                            legacy.toAbsolutePath().normalize());
+                }
+                return;
+            }
+            Path authFile = Paths.get(configured);
             if (!Files.exists(authFile)) {
                 refixes$LOGGER.atWarning().log("Auth file not found: %s", authFile);
                 return;
@@ -423,35 +396,22 @@ public abstract class MixinServerAuthManager {
 
     @Unique
     private static void refixes$writeAtomically(Path target, String content) throws java.io.IOException {
-        Path directory = target.toAbsolutePath().getParent();
-        Path temporary = Files.createTempFile(directory, refixes$AUTH_FILE, ".tmp");
+        Path real = target.toRealPath();
+        Path temporary =
+                Files.createTempFile(real.getParent(), real.getFileName().toString(), ".tmp");
         try {
-            PosixFileAttributeView source = Files.getFileAttributeView(target, PosixFileAttributeView.class);
-            PosixFileAttributeView copy = Files.getFileAttributeView(temporary, PosixFileAttributeView.class);
-            if (source != null && copy != null) {
-                copy.setPermissions(source.readAttributes().permissions());
+            PosixFileAttributeView view = Files.getFileAttributeView(temporary, PosixFileAttributeView.class);
+            if (view != null) {
+                view.setPermissions(PosixFilePermissions.fromString("rw-------"));
             }
             Files.writeString(temporary, content);
             try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporary, real, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporary, real, StandardCopyOption.REPLACE_EXISTING);
             }
         } finally {
             Files.deleteIfExists(temporary);
-        }
-    }
-
-    @Inject(method = "shutdown", at = @At("TAIL"))
-    private void refixes$terminateExternalSession(CallbackInfo ci) {
-        if (getAuthMode() != ServerAuthManager.AuthMode.EXTERNAL_SESSION || isSingleplayer()) return;
-        String currentSessionToken = getSessionToken();
-        if (currentSessionToken != null && !currentSessionToken.isEmpty()) {
-            if (sessionServiceClient == null) {
-                sessionServiceClient = new SessionServiceClient(AuthConfig.SESSION_SERVICE_URL);
-            }
-            sessionServiceClient.terminateSession(currentSessionToken);
-            refixes$LOGGER.atInfo().log("Requested session termination on shutdown");
         }
     }
 }

@@ -6,7 +6,10 @@ import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.RemoveReason;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.logger.HytaleLogger;
+import com.hypixel.hytale.math.util.ChunkUtil;
+import com.hypixel.hytale.server.core.modules.block.BlockModule;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.BlockComponentSection;
+import com.hypixel.hytale.server.core.universe.world.chunk.section.ChunkSection;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectMap;
 import it.unimi.dsi.fastutil.shorts.Short2ReferenceMap;
@@ -45,7 +48,8 @@ public class MixinBlockComponentChunk {
                 "loadBlockReference(SLcom/hypixel/hytale/component/Ref;)V"
             },
             at = @At(value = "NEW", target = "(Ljava/lang/String;)Ljava/lang/IllegalArgumentException;"),
-            cancellable = true)
+            cancellable = true,
+            require = 4)
     private void refixes$ignoreDuplicateBlockComponentException(
             short index, Ref<ChunkStore> reference, CallbackInfo ci) {
         ci.cancel();
@@ -55,8 +59,8 @@ public class MixinBlockComponentChunk {
             return;
         }
         refixes$LOGGER.atWarning().log(
-                "BlockComponentSection: Duplicate block component at index %d ignored, discarding the newer entity",
-                index);
+                "BlockComponentSection: Duplicate block component at %s ignored, discarding the newer entity",
+                refixes$describe(index, reference));
         refixes$discardUntracked(index, reference);
     }
 
@@ -98,6 +102,20 @@ public class MixinBlockComponentChunk {
                 index);
         blockHolders.put(index, holder);
         removedBlocks.remove(index);
+    }
+
+    @Unique
+    private static String refixes$describe(short index, Ref<ChunkStore> reference) {
+        Store<ChunkStore> store = reference.getStore();
+        Ref<ChunkStore> sectionRef = store.getComponent(reference, BlockModule.BlockStateInfo.getComponentType())
+                .getSectionRef();
+        ChunkSection section = store.getComponent(sectionRef, ChunkSection.getComponentType());
+        int x = ChunkUtil.worldCoordFromLocalCoord(section.getX(), ChunkUtil.xFromIndex(index));
+        int y = ChunkUtil.worldCoordFromLocalCoord(section.getY(), ChunkUtil.yFromIndex(index));
+        int z = ChunkUtil.worldCoordFromLocalCoord(section.getZ(), ChunkUtil.zFromIndex(index));
+        return "block " + x + ", " + y + ", " + z + " in world "
+                + store.getExternalData().getWorld().getName() + " (section " + section.getX() + ", "
+                + section.getY() + ", " + section.getZ() + ", index " + index + ")";
     }
 
     @Unique

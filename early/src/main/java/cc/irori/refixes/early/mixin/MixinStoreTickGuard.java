@@ -118,8 +118,6 @@ public abstract class MixinStoreTickGuard {
         return name.contains("Saving") || name.contains("Save") || name.endsWith(".WorldEventStorageSystem");
     }
 
-    // Returns true if the save has failed too many times within the window (caller should rethrow to crash).
-    // Otherwise swallows the failure: the world keeps running and the save retries next interval.
     @Unique
     private boolean refixes$persistenceFailureShouldEscalate(TickableSystem system, Throwable t) {
         String name = system.getClass().getName();
@@ -140,8 +138,8 @@ public abstract class MixinStoreTickGuard {
             refixes$LOGGER.at(Level.SEVERE).withCause(t).log(
                     "%s",
                     "Refixes TickSurvival: persistence system " + name + " failed "
-                            + refixes$MAX_SAVE_FAILURES + " times; letting it crash so the watchdog can"
-                            + " recover the world from the last good save instead of running unsaved.");
+                            + refixes$MAX_SAVE_FAILURES + " times; letting the world crash so Hytale's crash recovery"
+                            + " handles it instead of running unsaved.");
         } else {
             refixes$LOGGER.at(Level.WARNING).withCause(t).log(
                     "%s",

@@ -67,7 +67,7 @@ tasks {
         val javaLauncher = project(":early").extensions.getByType<JavaToolchainService>()
             .launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) }
         val versions = versionCatalogs.named("libs")
-        val servers = listOf("hytale" to "fingerprintServer07", "hytale-pre" to "fingerprintServer08").map { (alias, name) ->
+        val servers = listOf("hytale" to "fingerprintServer", "hytale-pre" to "fingerprintServerPre").map { (alias, name) ->
             versions.findVersion(alias).get().requiredVersion to project(":early").configurations.named(name)
         }
         inputs.files(hyinitJar.map { listOf(it) }.orElse(listOf()))

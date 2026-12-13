@@ -1,0 +1,135 @@
+{
+  "Early": {
+    "CylinderVisibility": {
+      "HeightMultiplier": 2.0
+    },
+    "MaxSectionsPerSecond": 360,
+    "MaxSectionsPerSecondLan": 1280,
+    "MaxSectionsPerSecondLocal": 2560,
+    "MaxSectionsPerTick": 40,
+    "VanillaKeepSpawnLoaded": true,
+    "UnloadDistanceOffset": 4,
+    "PathfindingMaxPathLength": 200,
+    "PathfindingOpenNodesLimit": 80,
+    "PathfindingTotalNodesLimit": 400,
+    "PathfindingMaxNewSearchesPerTick": 8,
+    "PathfindingMaxNodeExpansionsPerTick": 600,
+    "ShutdownSaveTimeoutSeconds": 10,
+    "OutgoingQueueMaxBytes": 67108864,
+    "OutgoingQueueMaxPackets": 65536,
+    "OutgoingQueueBroadcastWaitMs": 120000,
+    "OutgoingQueueBroadcastStallMs": 30000
+  },
+  "Runtime": {
+    "Correctness": {
+      "CraftingManager": true
+    },
+    "Tuning": {
+      "PerPlayerHotRadius": {
+        "Enabled": true,
+        "CheckIntervalMs": 5000,
+        "MinRadius": 2,
+        "MaxRadius": 8,
+        "TPSLowFraction": 0.75,
+        "TPSHighFraction": 0.9,
+        "MemoryGuardEnabled": false,
+        "MemoryHeapThreshold": 0.85,
+        "MemoryMinViewRadius": 2,
+        "MemoryViewDecreaseFactor": 0.75,
+        "MemoryRecoveryWaitSeconds": 60
+      },
+      "IdlePlayerHandler": {
+        "Enabled": false,
+        "IdleTimeoutSeconds": 90,
+        "CheckIntervalSeconds": 10,
+        "ReduceViewRadius": true,
+        "IdleViewRadius": 4,
+        "ReduceHotRadius": true,
+        "IdleHotRadius": 3,
+        "ReduceMinLoadedRadius": true,
+        "IdleMinLoadedRadius": 2,
+        "MovementThreshold": 0.5
+      },
+      "AiTickThrottler": {
+        "Enabled": false,
+        "UpdateIntervalMs": 150,
+        "MaxCycleMs": 30,
+        "ScanShards": 1,
+        "NearChunks": 2,
+        "MidChunks": 4,
+        "FarChunks": 6,
+        "MidTickSeconds": 0.20000000298023224,
+        "FarTickSeconds": 0.5,
+        "VeryFarTickSeconds": 1.0,
+        "MinTickSeconds": 0.05000000074505806,
+        "MaxStepSeconds": 1.0,
+        "ActivationHysteresisChunks": 0,
+        "MaxUnfreezesPerTick": 10,
+        "MaxFreezesPerTick": 20,
+        "ThrottleExcludedNpcTypes": [],
+        "ThrottleExcludeMounts": true,
+        "ThrottleExcludeFlying": true,
+        "ThrottleExcludeAirborneOrDead": true,
+        "StepWithoutPlayers": false
+      },
+      "IdleWorldPause": {
+        "Enabled": false,
+        "CheckIntervalMs": 10000,
+        "ExcludedWorlds": []
+      },
+      "EntityDespawnTimer": {
+        "ItemDespawnSeconds": 300,
+        "BlockEntityDespawnSeconds": 300,
+        "ProjectileDespawnSeconds": 60,
+        "AddTimerWhenMissing": false,
+        "OverrideExistingTimers": false
+      }
+    },
+    "Features": {
+      "ChunkLoader": {
+        "Enabled": true
+      },
+      "SharedInstances": {
+        "ExcludedPrefixes": [],
+        "ResetOnEmpty": false
+      }
+    },
+    "Recovery": {
+      "UnknownBlockCleaner": {
+        "Enabled": false,
+        "ScanFluids": false,
+        "ScanContainers": false,
+        "ScanPlayerInventories": false,
+        "Exclude": [],
+        "BudgetMs": 10,
+        "IntervalMs": 50
+      },
+      "Watchdog": {
+        "ShutdownOnDefaultWorldCrash": true,
+        "AutoRestartWorlds": false,
+        "HaltOnShutdownTimeout": false,
+        "ShutdownTimeoutMs": 60000,
+        "RestartSaveTimeoutMs": 15000,
+        "AutoRestartingWorldFilter": []
+      }
+    },
+    "Compatibility": {
+      "ExistingSharedInstances": true,
+      "TickThrottledCleanup": {
+        "CleanupFrozenEntities": true,
+        "CleanupExcludedNpcTypes": [],
+        "LegacyCleanup": false,
+        "LegacyCleanupExcludedNpcTypes": []
+      }
+    },
+    "Diagnostics": {
+      "JfrEvents": true,
+      "Watchdog": {
+        "Enabled": true,
+        "DumpAllThreads": false,
+        "ActivationDelayMs": 10000,
+        "ThreadTimeoutMs": 30000
+      }
+    }
+  }
+}

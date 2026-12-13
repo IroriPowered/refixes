@@ -19,7 +19,7 @@ public abstract class MixinStateSupport {
 
     @Inject(method = "update", at = @At("HEAD"))
     private void refixes$removeInvalidPlayers(ComponentAccessor<EntityStore> componentAccessor, CallbackInfo ci) {
-        if (interactablePlayers == null) {
+        if (interactablePlayers == null || interactablePlayers.isEmpty()) {
             return;
         }
         var store = componentAccessor.getExternalData().getStore();

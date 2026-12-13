@@ -1,6 +1,5 @@
 package cc.irori.refixes.early.mixin;
 
-import cc.irori.hyinit.api.IfHytale;
 import cc.irori.refixes.early.duck.QuarantinedSection;
 import cc.irori.refixes.early.util.IncidentCounters;
 import cc.irori.refixes.early.util.Logs;
@@ -69,24 +68,12 @@ public abstract class MixinBlockSectionSafety implements QuarantinedSection {
         return quarantine;
     }
 
-    @IfHytale("<0.8.0-pre.1")
     @WrapMethod(method = "deserialize([BLcom/hypixel/hytale/codec/ExtraInfo;)V")
     private void refixes$safeDeserialize(byte[] bytes, ExtraInfo extraInfo, Operation<Void> original) {
-        refixes$deserialize(bytes, extraInfo, original, false);
-    }
-
-    @IfHytale(">=0.8.0-pre.1 || >=0.9.0-0")
-    @WrapMethod(method = "deserialize([BLcom/hypixel/hytale/codec/ExtraInfo;)V")
-    private void refixes$safeDeserializeUnlessVerifying(byte[] bytes, ExtraInfo extraInfo, Operation<Void> original) {
-        refixes$deserialize(bytes, extraInfo, original, refixes$verifyingWorlds());
-    }
-
-    @Unique
-    private void refixes$deserialize(byte[] bytes, ExtraInfo extraInfo, Operation<Void> original, boolean verifying) {
         try {
             original.call(bytes, extraInfo);
         } catch (Exception failure) {
-            if (refixes$isUnsupportedVersion(failure) || verifying) {
+            if (refixes$isUnsupportedVersion(failure) || refixes$verifyingWorlds()) {
                 throw failure;
             }
             try {
@@ -124,7 +111,6 @@ public abstract class MixinBlockSectionSafety implements QuarantinedSection {
                 && failure.getMessage().startsWith("Version not supported");
     }
 
-    @IfHytale(">=0.8.0-pre.1 || >=0.9.0-0")
     @Unique
     private static boolean refixes$verifyingWorlds() {
         OptionSet options = Options.getOptionSet();

@@ -17,14 +17,6 @@ public final class PatchCounters {
             new Counter("RepulsionTicker", "MixinRepulsionTicker", "result lists needed", "reused from pool");
     public static final Counter REPULSION_NEIGHBORS = new Counter(
             "RepulsionNeighbors", "MixinRepulsionNeighbors", "neighbor searches", "collected without sorting");
-    public static final Counter SOUND_HEADER_VALIDATION = new Counter(
-            "SoundHeaderValidation", "MixinSoundFileValidators", "sound info lookups", "read from header only");
-    public static final Counter SKIP_EMPTY_LIGHT_SECTIONS = new Counter(
-            "SkipEmptyLightSections", "MixinFloodLightCalculation", "light propagations", "skipped as empty");
-    public static final Counter ASSET_PART_SNAPSHOT_SHARING = new Counter(
-            "AssetPartSnapshotSharing", "MixinPacketHandlerAssetParts", "asset parts sent", "shared snapshot reused");
-    public static final Counter NPC_COMPONENT_TYPE =
-            new Counter("NPCComponentType", "MixinNPCComponentType", "NPC type lookups", "answered from cache");
     public static final Counter DEFAULT_MOVEMENT_RESISTANCE = new Counter(
             "DefaultMovementResistance",
             "MixinDefaultMovementResistance",
@@ -32,46 +24,30 @@ public final class PatchCounters {
             "shared config returned");
     public static final Counter CODEC_METADATA =
             new Counter("CodecMetadata", "MixinCodecMetadata", "codec contexts created", "metadata maps shared");
-    public static final Counter WORLD_HEIGHT_BOUNDS = new Counter(
-            "WorldHeightBounds", "MixinChunkTrackerHeightBounds", "height checks", "limited to standard height");
     public static final Counter WORLD_MAP_EXISTING_TERRAIN = new Counter(
             "WorldMapExistingTerrain",
-            List.of("MixinWorldMapTrackerMissingTerrain", "MixinWorldMapTrackerMissingTerrainV08"),
-            "map image polls",
-            "polls held back for missing terrain");
+            "MixinWorldMapTrackerMissingTerrainV08",
+            "map image requests",
+            "answered as missing terrain");
+    public static final Counter ASSET_PART_SNAPSHOT_SHARING = new Counter(
+            "AssetPartSnapshotSharing", "MixinPacketHandlerAssetParts", "asset parts sent", "shared snapshot reused");
     public static final Counter TICK_WAIT = new Counter("TickWait", "MixinTickSleep", "wait spins", "short sleeps");
     public static final Counter PATHFINDING_LIMITS =
             new Counter("PathfindingLimits", "MixinAStarLimits", "path searches", "searches with lowered limits");
     public static final Counter CHUNK_SAVE_QUEUE_ORDER = new Counter(
             "ChunkSaveQueueOrder", "MixinChunkSaveQueueOrder", "save queue requests", "queued behind waiting columns");
-    public static final Counter LIGHT_SAVE_MARKS = new Counter(
-            "SkipUnchangedLightSaves",
-            "MixinFloodLightSaveMarks",
-            "relights",
-            "save marks skipped for unchanged light");
-    public static final Counter LIGHT_NEUTRAL_BLOCKS = new Counter(
-            "LightNeutralBlocks",
-            List.of("MixinFloodLightNeutral", "MixinFloodLightNeutralV08"),
-            "local relights",
-            "reused after light-neutral changes");
 
     private static final List<Counter> COUNTERS = List.of(
             SPAWN_MANAGER_RECALC,
             REPULSION_TICKER,
             REPULSION_NEIGHBORS,
-            SOUND_HEADER_VALIDATION,
-            SKIP_EMPTY_LIGHT_SECTIONS,
-            ASSET_PART_SNAPSHOT_SHARING,
-            NPC_COMPONENT_TYPE,
             DEFAULT_MOVEMENT_RESISTANCE,
             CODEC_METADATA,
-            WORLD_HEIGHT_BOUNDS,
+            ASSET_PART_SNAPSHOT_SHARING,
             WORLD_MAP_EXISTING_TERRAIN,
             TICK_WAIT,
             PATHFINDING_LIMITS,
-            CHUNK_SAVE_QUEUE_ORDER,
-            LIGHT_SAVE_MARKS,
-            LIGHT_NEUTRAL_BLOCKS);
+            CHUNK_SAVE_QUEUE_ORDER);
 
     private PatchCounters() {}
 
@@ -90,19 +66,15 @@ public final class PatchCounters {
     public static final class Counter {
 
         private final String key;
-        private final List<String> mixins;
+        private final String mixin;
         private final String reachedLabel;
         private final String effectLabel;
         private final LongAdder reached = new LongAdder();
         private final LongAdder effect = new LongAdder();
 
         private Counter(String key, String mixin, String reachedLabel, String effectLabel) {
-            this(key, List.of(mixin), reachedLabel, effectLabel);
-        }
-
-        private Counter(String key, List<String> mixins, String reachedLabel, String effectLabel) {
             this.key = key;
-            this.mixins = mixins;
+            this.mixin = mixin;
             this.reachedLabel = reachedLabel;
             this.effectLabel = effectLabel;
         }
@@ -118,12 +90,7 @@ public final class PatchCounters {
         private Snapshot snapshot() {
             long effectCount = effect.sum();
             return new Snapshot(
-                    key,
-                    mixins.stream().anyMatch(EarlyOptions::isMixinEnabled),
-                    reachedLabel,
-                    reached.sum(),
-                    effectLabel,
-                    effectCount);
+                    key, EarlyOptions.isMixinEnabled(mixin), reachedLabel, reached.sum(), effectLabel, effectCount);
         }
     }
 }

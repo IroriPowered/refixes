@@ -94,15 +94,14 @@ public abstract class MixinConfig<T> implements PluginConfigWrites.Access {
 
     @WrapMethod(method = "get", require = 1)
     private T refixes$getPublishedConfig(Operation<T> original) {
-        CompletableFuture<T> pending;
-        T value;
-        synchronized (refixes$loadLock) {
-            pending = loadingConfig;
-            value = config;
+        while (true) {
+            CompletableFuture<T> pending;
+            synchronized (refixes$loadLock) {
+                pending = loadingConfig;
+                if (pending == null) return original.call();
+            }
+            pending.join();
         }
-        if (pending != null) return pending.join();
-        if (value == null) throw new IllegalStateException("Config is not loaded");
-        return value;
     }
 
     @WrapMethod(method = "save", require = 1)

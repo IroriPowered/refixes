@@ -7,13 +7,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -23,8 +22,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.launch.MixinInitialisationError;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 
@@ -46,127 +43,8 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
 
     private record WorldData(boolean destructive, String reason) {}
 
-    private static WorldData additive(String reason) {
-        return new WorldData(false, reason);
-    }
-
-    private static WorldData destructive(String reason) {
-        return new WorldData(true, reason);
-    }
-
-    private static final Map<String, WorldData> WORLD_DATA_SWITCHES = Map.ofEntries(
-            Map.entry(
-                    "Mixins.Correctness.StorageOrdering",
-                    destructive("defers deleting removed world folders and can stop waiting for storage to close at"
-                            + " shutdown")),
-            Map.entry(
-                    "Mixins.Correctness.ChunkSaveQueueOrder",
-                    additive("only puts requeued chunks at the back of the save queue")),
-            Map.entry(
-                    "Mixins.Correctness.BlockChangeSaving",
-                    additive("only marks block sections dirty when their blocks change")),
-            Map.entry(
-                    "Mixins.Correctness.FluidChangeSaving",
-                    additive("only marks sections dirty when their fluids change")),
-            Map.entry(
-                    "Mixins.Optimizations.SkipUnchangedLightSaves",
-                    destructive("skips section saves the light pass would have queued")),
-            Map.entry(
-                    "Mixins.Correctness.ChunkStoreSectionBackoffDeadlock",
-                    additive("only avoids a lock deadlock when a chunk load fails")),
-            Map.entry(
-                    "Mixins.Correctness.EntitySectionLoad",
-                    additive("only stops duplicate section loads and stale section moves for entities")),
-            Map.entry(
-                    "Mixins.Correctness.SerializableArchetype",
-                    additive("only fixes the start index of the saved component list without changing which"
-                            + " components are saved")),
-            Map.entry(
-                    "Mixins.Correctness.StoredFlockSaving",
-                    additive("only marks spawn markers and their flock sections dirty")),
-            Map.entry(
-                    "Mixins.Correctness.WorldEventSaving",
-                    additive("only orders world event saves and waits for the last one at shutdown")),
-            Map.entry(
-                    "Mixins.Correctness.RocksDbFlush",
-                    additive("only flushes every RocksDB column family before closing")),
-            Map.entry(
-                    "Mixins.Correctness.RocksDbColumnRemoval",
-                    destructive("range deletes RocksDB columns and their stored entities")),
-            Map.entry(
-                    "Mixins.Correctness.RocksDbScanBounds",
-                    destructive("changes which stored RocksDB rows are read when chunks load")),
-            Map.entry(
-                    "Mixins.Optimizations.RocksDbCompression",
-                    destructive("changes the RocksDB compression that chunks are stored with")),
-            Map.entry(
-                    "Mixins.Features.SharedInstanceStorage",
-                    destructive("replaces the chunk saver so each shared instance chunk is written once and later"
-                            + " saves and removals are dropped")),
-            Map.entry(
-                    "Mixins.Features.SharedInstances",
-                    destructive("resets shared instance worlds by deleting their saved folders")),
-            Map.entry(
-                    "Mixins.Correctness.RemovalSystem",
-                    destructive("starts the saved portal timer of shared instance worlds and changes when they are"
-                            + " removed")),
-            Map.entry(
-                    "Mixins.Features.OriginRetention",
-                    additive("only keeps the origin chunk loaded so it is never unloaded early")),
-            Map.entry(
-                    "Mixins.Tuning.WorldMapExistingTerrain",
-                    additive("only reads chunks that already exist for the world map and never generates or rewrites"
-                            + " them")),
-            Map.entry(
-                    "Mixins.Correctness.WorldGenReload",
-                    destructive("changes how the world generation reload deletes stored chunks and when saving"
-                            + " resumes")),
-            Map.entry(
-                    "Mixins.Correctness.WorldTransfer", destructive("moves players and entities between world saves")),
-            Map.entry(
-                    "Mixins.Correctness.WorldOwnership",
-                    additive("only makes each world register and stop once by its owner")),
-            Map.entry(
-                    "Mixins.Correctness.WorldReopenGuard",
-                    additive("only waits for a removed world to release its folder before reopening it")),
-            Map.entry(
-                    "Mixins.Correctness.WorldRetirement",
-                    destructive("deletes removed world folders after their storage goes idle")),
-            Map.entry(
-                    "Mixins.Correctness.WorldTaskQueueClose",
-                    additive("only cancels world tasks that could never run after shutdown so waiters do not hang")),
-            Map.entry(
-                    "Mixins.Correctness.UniverseDeletedCleanup",
-                    additive("only keeps startup going when cleanup of already deleted worlds fails")),
-            Map.entry(
-                    "Mixins.Correctness.ServerConfigSaveChain",
-                    additive("only runs server config saves one after another")),
-            Map.entry("Mixins.Backports.ShutdownRemoval", destructive("deletes delete-on-remove worlds at shutdown")),
-            Map.entry(
-                    "Mixins.Backports.ShutdownSaveFailure",
-                    additive("only finishes shutdown after a chunk save fails")),
-            Map.entry(
-                    "Mixins.Compatibility.AiTickThrottler",
-                    destructive("strips Frozen components from the NPC data it writes")),
-            Map.entry(
-                    "Mixins.Optimizations.CodecMetadata",
-                    destructive("changes codec metadata handling while data is saved and loaded")),
-            Map.entry(
-                    "Mixins.Correctness.TickingThreadAbandon",
-                    additive("only makes sure a stuck world runs its shutdown save exactly once")),
-            Map.entry(
-                    "Mixins.Correctness.PrefabPasteLoaded",
-                    destructive("cancels prefab pastes and removes prefab editing worlds, whose removal deletes their"
-                            + " folders")),
-            Map.entry(
-                    "Mixins.Correctness.PortalDeviceWorldClose",
-                    destructive("changes when portal worlds are removed, whose removal deletes their folders")));
-    private static final Map<String, String> RUNTIME_RECOVERY_SWITCHES = Map.of(
-            "Mixins.Compatibility.UnknownBlockCleaner", "lets the runtime cleaner rewrite stored blocks",
-            "Mixins.Compatibility.Watchdog", "lets the watchdog save, remove and reload crashed worlds");
     private static final List<String> CATEGORIES = List.of(
             "Correctness",
-            "Backports",
             "Optimizations",
             "Tuning",
             "Features",
@@ -185,7 +63,12 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             boolean defaultEnabled,
             List<String> mixins,
             boolean runtimeDependency,
-            List<String> uses) {}
+            List<String> uses,
+            WorldData worldData) {
+        MixinToggle with(List<String> uses, WorldData worldData) {
+            return new MixinToggle(jsonPath, defaultEnabled, mixins, runtimeDependency, uses, worldData);
+        }
+    }
 
     enum Gate {
         ALL,
@@ -198,103 +81,70 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
 
     private static final String HYINIT_PLUGIN_ID = "IroriPowered:Refixes";
 
-    private static final int REQUIRED_HYINIT_API = 2;
-    private static final String REQUIRED_HYINIT = "0.5.0";
+    private static final int REQUIRED_HYINIT_API = 3;
 
-    private static final List<Dependency> DEPENDENCIES = List.of(
-            new Dependency("Mixins.Experimental.Parallel.CollectVisible", "Mixins.Correctness.ParallelTaskLifecycle"),
-            new Dependency("Mixins.Correctness.OutgoingQueueLimits", "Mixins.Correctness.SetupPacing"),
-            new Dependency("Mixins.Features.SharedInstances", "Mixins.Features.SharedInstanceStorage"),
-            new Dependency("Mixins.Optimizations.SkipUnchangedLightSaves", "Mixins.Correctness.BlockChangeSaving"));
-
-    private static final List<Dependency> DEPENDENCIES_07 = List.of(
-            new Dependency("Mixins.Correctness.WorldTransfer", "Mixins.Correctness.StorageOrdering"),
-            new Dependency("Mixins.Correctness.WorldRetirement", "Mixins.Correctness.WorldReopenGuard"),
-            new Dependency("Mixins.Optimizations.SkipUnchangedLightSaves", "Mixins.Correctness.FluidChangeSaving"));
-
-    private static final List<Dependency> DEPENDENCIES_08 = List.of();
-
-    private static volatile List<Dependency> dependencies = DEPENDENCIES;
+    private static final List<Dependency> DEPENDENCIES =
+            List.of(new Dependency("Mixins.Features.SharedInstances", "Mixins.Features.SharedInstanceStorage"));
 
     private static final List<MixinToggle> TOGGLES = List.of(
             toggle("Optimizations", "SpawnManagerRecalc", false, "MixinWorldSpawnManager", "MixinWorldSpawnLifecycle"),
             toggle("Optimizations", "RepulsionTicker", false, "MixinRepulsionTicker"),
             toggle("Optimizations", "RepulsionNeighbors", false, "MixinRepulsionNeighbors"),
-            toggle("Optimizations", "SkipEmptyLightSections", false, "MixinFloodLightCalculation"),
-            toggle(
-                    "Optimizations",
-                    "LightNeutralBlocks",
-                    false,
-                    "MixinBlockSectionLightNeutral",
-                    "MixinFloodLightNeutral",
-                    "MixinFloodLightNeutralV08",
-                    "MixinFluidSectionLightNeutral",
-                    "MixinBlockTypeAssetMapLightGeneration"),
-            toggle(
-                    "Optimizations",
-                    "SkipUnchangedLightSaves",
-                    false,
-                    "MixinFloodLightSaveMarks",
-                    "MixinBlockSectionStoredLight",
-                    "MixinChunkLightDataAccess"),
-            toggle("Optimizations", "RocksDbCompression", false, "MixinRocksDbCompression"),
-            toggle(
-                    "Optimizations",
-                    "SoundHeaderValidation",
-                    true,
-                    "MixinSoundFileValidators",
-                    "MixinSoundEventLayer",
-                    "MixinCommonAssetBlobAccess",
-                    "MixinOggVorbisInfoCacheAccess",
-                    "MixinOggVorbisInfoAccess"),
+            toggle("Optimizations", "DefaultMovementResistance", false, "MixinDefaultMovementResistance"),
+            destructive(
+                    toggle("Optimizations", "CodecMetadata", true, "MixinCodecMetadata"),
+                    "changes codec metadata handling while data is saved and loaded"),
             toggle(
                     "Optimizations",
                     "AssetPartSnapshotSharing",
                     false,
                     "MixinPacketHandlerAssetParts",
                     "MixinCachedPacketAccess"),
-            toggle("Optimizations", "NPCComponentType", false, "MixinNPCComponentType"),
-            toggle("Optimizations", "DefaultMovementResistance", false, "MixinDefaultMovementResistance"),
-            toggle("Optimizations", "CodecMetadata", true, "MixinCodecMetadata"),
             toggle("Diagnostics", "HytaleServer", true, "MixinHytaleServer"),
             toggle("Diagnostics", "PatchCounters", false),
-            toggle("Tuning", "CylinderVisibility", false, "MixinCollectVisible"),
             toggle("Tuning", "ChunkStreaming", false, "MixinPlayerChunkTrackerSystems", "MixinPlayerViewRadius"),
-            toggle("Tuning", "WorldHeightBounds", false, "MixinChunkTrackerHeightBounds", "MixinWorldHeightBounds"),
-            toggle(
-                    "Tuning",
-                    "WorldMapExistingTerrain",
-                    false,
-                    "MixinImageBuilderExistingTerrain",
-                    "MixinWorldMapTrackerMissingTerrain",
-                    "MixinWorldMapTrackerMissingTerrainV08",
-                    "MixinWorldMapImageTrackerMissingTerrain",
-                    "MixinChunkGridExistingTerrain",
-                    "MixinChunkGridExistingTerrainV08",
-                    "MixinLoadStateAccess"),
+            additive(
+                    toggle(
+                            "Tuning",
+                            "WorldMapExistingTerrain",
+                            false,
+                            "MixinImageBuilderExistingTerrain",
+                            "MixinWorldMapTrackerMissingTerrainV08",
+                            "MixinWorldMapImageTrackerMissingTerrain",
+                            "MixinChunkGridExistingTerrainV08"),
+                    "only reads chunks that already exist for the world map and never generates or rewrites them"),
             toggle("Tuning", "TickWait", true, "MixinTickSleep"),
             toggle("Tuning", "PathfindingLimits", false, "MixinAStarLimits"),
-            toggle("Features", "OriginRetention", false, "MixinChunkUnloadingSystem", "MixinSectionUnloadingSystem"),
-            toggle(
-                    "Features",
-                    "SharedInstances",
-                    false,
-                    "MixinInstancesPlugin",
-                    "MixinSharedInstanceResetWorld",
-                    "MixinSharedInstanceResetWorldV08",
-                    "MixinSharedInstanceResetRemoval",
-                    "MixinSharedInstanceResetRemovalV08",
-                    "MixinSharedInstanceResetUniverse",
-                    "MixinSharedInstanceResetUniverseV08"),
-            toggle(
-                    "Features",
-                    "SharedInstanceStorage",
-                    true,
-                    "MixinChunkGridAccess",
-                    "MixinChunkStoreAccess",
-                    "MixinSharedInstanceWorld",
-                    "MixinSharedInstanceStartup",
-                    "MixinSharedInstanceRemoval"),
+            additive(
+                    toggle(
+                            "Features",
+                            "OriginRetention",
+                            false,
+                            "MixinChunkUnloadingSystem",
+                            "MixinSectionUnloadingSystem"),
+                    "only keeps the origin chunk loaded so it is never unloaded early"),
+            destructive(
+                    toggle(
+                            "Features",
+                            "SharedInstances",
+                            false,
+                            "MixinInstancesPlugin",
+                            "MixinSharedInstanceResetWorldV08",
+                            "MixinSharedInstanceResetRemovalV08",
+                            "MixinSharedInstanceResetUniverseV08"),
+                    "resets shared instance worlds by deleting their saved folders"),
+            destructive(
+                    toggle(
+                            "Features",
+                            "SharedInstanceStorage",
+                            true,
+                            "MixinChunkGridAccess",
+                            "MixinChunkStoreAccess",
+                            "MixinSharedInstanceWorld",
+                            "MixinSharedInstanceStartup",
+                            "MixinSharedInstanceRemoval"),
+                    "replaces the chunk saver so each shared instance chunk is written once and later"
+                            + " saves and removals are dropped"),
             toggle("Features", "WorldPauseCommand", false, "MixinWorldPauseCommand"),
             toggle("Recovery", "ShutdownSaveTimeout", false, "MixinStoreShutdown", "MixinWorldShutdown"),
             toggle("Recovery", "TickSurvival", false, "MixinStoreTickGuard", "MixinCommandBufferAccess"),
@@ -306,9 +156,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     "UnresolvedNPCRoles",
                     false,
                     "MixinNPCSectionActivation",
-                    "MixinNPCRoleActivation",
                     "MixinNPCRoleActivationV08",
-                    "MixinUnresolvedNPCRoleChange",
                     "MixinUnresolvedNPCRoleChangeV08",
                     "MixinRoleChangeRequestAccess",
                     "MixinRoleChangeFlagAccess",
@@ -318,26 +166,15 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             toggle("Correctness", "MountPlugin", true, "MixinMountPlugin"),
             toggle(
                     "Correctness",
-                    "PacketAdapters",
-                    true,
-                    "MixinPacketHandlerInbound",
-                    "MixinPlayerChannelHandlerInbound"),
-            toggle("Correctness", "RocksDbFlush", true, "MixinRocksDbFlush", "MixinRocksDbSaverFlush"),
-            toggle("Correctness", "WorldGenReload", true, "MixinWorldGenReload"),
-            toggle(
-                    "Correctness",
                     "OutgoingQueueLimits",
                     true,
                     "MixinQuicheChannel",
                     "MixinQuicheConnection",
+                    "MixinQuicheNativeAccess",
                     "MixinNettyChannelConnection",
                     "MixinCommonAssetBroadcast",
                     "MixinCommonAssetMonitorBroadcast",
-                    "MixinQuicStreamProgress"),
-            toggle(
-                    "Correctness",
-                    "SetupPacing",
-                    true,
+                    "MixinQuicStreamProgress",
                     "MixinSetupAssetPacing",
                     "MixinSetupStagePacing",
                     "MixinSetupConfigPacing"),
@@ -354,27 +191,19 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     true,
                     "MixinChunkTrackerSectionFence",
                     "MixinChunkTrackerQueryReentry",
-                    "MixinReplicateSnapshotFence",
-                    "MixinFluidReplicateLoadFence",
-                    "MixinFluidReplicateSnapshotFence",
+                    "MixinReplicateSnapshotFenceV08",
+                    "MixinFluidReplicateLoadFenceV08",
+                    "MixinFluidReplicateSnapshotFenceV08",
                     "MixinTrackedColumnSectionFence",
-                    "MixinChunkTrackerNotificationResync",
                     "MixinChunkTrackerNotificationResyncV08",
                     "MixinBlockChunkNotificationPacket",
                     "MixinEnvironmentNotificationPacket",
-                    "MixinWorldNotificationHandler",
+                    "MixinWorldNotificationHandlerV08",
                     "MixinPacketHandlerSectionFence"),
-            toggle("Correctness", "WorldMapPacing", true, "MixinWorldMapPacing"),
             toggle("Recovery", "InteractionChain", false, "MixinInteractionChain"),
             toggle("Correctness", "MarkerAddRemoveSystem", true, "MixinMarkerAddRemoveSystem"),
-            toggle(
-                    "Correctness",
-                    "TickingSpawnMarkerSystem",
-                    true,
-                    "MixinTickingSpawnMarkerSystem",
-                    "MixinTickingSpawnMarkerSystemV08"),
-            toggle("Recovery", "WorldMapTracker", false, "MixinWorldMapTracker"),
-            toggle("Correctness", "WorldMapCache", true, "MixinWorldMapManager"),
+            toggle("Correctness", "AuthSessionRetry", true, "MixinServerAuthSessionRetry"),
+            toggle("Correctness", "TickingSpawnMarkerSystem", true, "MixinTickingSpawnMarkerSystemV08"),
             toggle("Recovery", "WorldSpawningSystem", false, "MixinWorldSpawningSystem"),
             toggle("Recovery", "DuplicateComponentReferences", false, "MixinBlockComponentChunk"),
             toggle("Correctness", "TrackedPlacementOnAddRemove", true, "MixinTrackedPlacementOnAddRemove"),
@@ -386,15 +215,17 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             toggle("Compatibility", "WorldConfig", true, "MixinWorldConfig"),
             runtimeToggle("PlayerRadius", "MixinChunkTrackerRadiusWrites", "MixinPlayerRadiusWrites"),
             runtimeToggle("ServerViewRadius", "MixinServerViewRadius"),
-            runtimeToggle(
-                    "AiTickThrottler",
-                    "MixinThrottleFreezeSave",
-                    "MixinFrozenOwnership",
-                    "MixinMotionControllerAccess"),
+            destructive(
+                    runtimeToggle(
+                            "AiTickThrottler",
+                            "MixinThrottleFreezeSave",
+                            "MixinFrozenOwnership",
+                            "MixinMotionControllerAccess"),
+                    "strips Frozen components from the NPC data it writes"),
             runtimeToggle("IdleWorldPause", "MixinWorldPauseOwner"),
-            runtimeToggle("UnknownBlockCleaner", "MixinBlockComponentSectionAccess", "MixinFluidSection"),
-            runtimeToggle("Watchdog", "MixinTickingThreadAccess"),
-            runtimeToggle("ChunkLoader", "MixinChunkUnloadCommand"),
+            destructive(
+                    runtimeToggle("UnknownBlockCleaner", "MixinBlockComponentSectionAccess", "MixinFluidSection"),
+                    "serves the runtime cleaner that permanently removes unknown blocks, fluids and items"),
             toggle("Correctness", "WindowManager", true, "MixinWindowManager", "MixinWindowAccess"),
             toggle(
                     "Correctness",
@@ -405,51 +236,79 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     "MixinPluginManagerConfigWrites"),
             toggle("Correctness", "PluginPreload", true, "MixinPluginManagerPreload", "MixinPluginBaseShutdownAccess"),
             toggle("Correctness", "PluginLoaderCache", true, "MixinPluginManagerLoaderCache"),
-            toggle("Correctness", "WorldEventSaving", true, "MixinGlobalWorldEventManager"),
             toggle(
                     "Correctness",
-                    "WorldTransfer",
+                    "PluginManifestErrors",
                     true,
-                    "MixinWorldTransfer",
-                    "MixinPlayerTeleport",
-                    "MixinCubicEntityTransfer",
-                    "MixinEntityTransferAdmission",
-                    "MixinEntityTransferAdmissionV08",
-                    "MixinUniverseResetOwnership",
-                    "MixinPlayerResetCommand",
-                    "MixinCubicTransferSaver",
-                    "MixinCubicTransferSection",
-                    "MixinCubicTransferMove",
-                    "MixinCubicTransferColumn",
-                    "MixinCubicTransferTickingColumn",
-                    "MixinCubicTransferRemoval",
-                    "MixinCubicTransferShutdown"),
-            toggle("Correctness", "WorldReopenGuard", true, "MixinUniverseRetirement", "MixinUniverseTransferCleanup"),
+                    "MixinPluginManagerManifestErrors",
+                    "MixinAssetModuleManifestErrors"),
+            toggle("Correctness", "PacketStringSize", true, "MixinPacketIOStringSize"),
             toggle(
                     "Correctness",
-                    "StorageOrdering",
+                    "SectionPacketViewers",
                     true,
-                    "MixinSaveCompletionWorld",
-                    "MixinSaveCompletionShutdown",
-                    "MixinSaveCompletionTicking",
-                    "MixinSaveCompletionChunk",
-                    "MixinSaveCompletionSection",
-                    "MixinSaveCompletionEntity",
-                    "MixinSaveCompletionRocksDb",
-                    "MixinIndexedColumnSaveOrder",
-                    "MixinIndexedCacheLifetime",
-                    "MixinIndexedLoaderLifetime",
-                    "MixinIndexedProviderLifetime",
-                    "MixinWorldTransferCleanup",
-                    "MixinRocksDbColumnSaveOrder"),
-            toggle("Correctness", "ChunkSaveQueueOrder", true, "MixinChunkSaveQueueOrder", "MixinChunkSaveQueueData"),
-            toggle(
-                    "Correctness",
-                    "BlockChangeSaving",
-                    true,
-                    "MixinBlockSectionSaveMarks",
-                    "MixinChunkGridSectionSaveOwner",
-                    "MixinFloodLightSaveOwner"),
+                    "MixinWorldNotificationHandlerSectionViewers",
+                    "MixinBlockAnimationSectionViewers",
+                    "MixinMusicEmitterSectionViewers"),
+            destructive(
+                    toggle(
+                            "Correctness",
+                            "WorldTransfer",
+                            true,
+                            "MixinWorldTransfer",
+                            "MixinPlayerTeleport",
+                            "MixinEntityTransferAdmissionV08",
+                            "MixinUniverseResetOwnership",
+                            "MixinPlayerResetCommand"),
+                    "moves players and entities between world saves"),
+            destructive(
+                    toggle(
+                            "Correctness",
+                            "StorageOrdering",
+                            true,
+                            "MixinSaveCompletionWorld",
+                            "MixinSaveCompletionShutdown",
+                            "MixinSaveCompletionTicking",
+                            "MixinSaveCompletionChunk",
+                            "MixinSaveCompletionSection",
+                            "MixinSaveCompletionEntity",
+                            "MixinSaveCompletionRocksDb",
+                            "MixinIndexedColumnSaveOrder",
+                            "MixinIndexedCacheLifetime",
+                            "MixinIndexedLoaderLifetime",
+                            "MixinIndexedProviderLifetime",
+                            "MixinWorldTransferCleanup",
+                            "MixinUniverseWorldReuse",
+                            "MixinInstanceWorldReuse",
+                            "MixinCreativeHubWorldReuse",
+                            "MixinRocksDbColumnSaveOrder"),
+                    "defers deleting removed world folders and can stop waiting for storage to close at shutdown"),
+            additive(
+                    toggle(
+                            "Correctness",
+                            "ChunkSaveQueueOrder",
+                            true,
+                            "MixinChunkSaveQueueOrder",
+                            "MixinChunkSaveQueueData"),
+                    "only puts requeued chunks at the back of the save queue"),
+            additive(
+                    toggle(
+                            "Correctness",
+                            "ChunkSaveConcurrency",
+                            true,
+                            "MixinChunkSaveConcurrency",
+                            "MixinSavableSaveInterval",
+                            "MixinSectionSaveInterval"),
+                    "only lets more chunk and section saves run at once and spaces repeated saves of one section"),
+            additive(
+                    toggle(
+                            "Correctness",
+                            "BlockChangeSaving",
+                            true,
+                            "MixinBlockSectionSaveMarks",
+                            "MixinChunkGridSectionSaveOwnerV08",
+                            "MixinFloodLightSaveOwnerV08"),
+                    "only marks block sections dirty when their blocks change"),
             toggle("Correctness", "TransferCombatClock", true, "MixinTransferCombatClock"),
             toggle(
                     "Correctness",
@@ -459,108 +318,75 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     "MixinParallelRangeTask",
                     "MixinParallelRangeTask$SubTask",
                     "MixinParallelTaskData"),
+            additive(
+                    toggle(
+                            "Correctness",
+                            "ChunkStoreSectionBackoffDeadlock",
+                            true,
+                            "MixinChunkStoreSectionBackoffDeadlock",
+                            "MixinChunkStoreLoadStateFail"),
+                    "only avoids a lock deadlock when a chunk load fails"),
             toggle(
                     "Correctness",
-                    "ChunkStoreSectionBackoffDeadlock",
+                    "ReadOnlyChunkUnload",
                     true,
-                    "MixinChunkStoreSectionBackoffDeadlock",
-                    "MixinChunkStoreLoadStateFail"),
+                    "MixinReadOnlyChunkUnload",
+                    "MixinReadOnlySectionUnload",
+                    "MixinReadOnlySectionStashV08",
+                    "MixinReadOnlySectionStashCopyV08"),
+            toggle("Correctness", "FluidSectionSerializeLock", true, "MixinFluidSectionSerializeLock"),
             toggle("Correctness", "DespawnSystem", true, "MixinDespawnSystem"),
             toggle("Correctness", "CommandBuffer", true, "MixinCommandBuffer"),
             toggle("Correctness", "EntityViewer", true, "MixinEntityViewer"),
-            toggle("Correctness", "EntityModule", true, "MixinEntityModule"),
             toggle("Correctness", "EffectConditionClock", true, "MixinLivingEntityEffectSystem"),
             toggle("Correctness", "AssetInheritance", true, "MixinAssetStoreInheritance"),
             toggle("Correctness", "NPCKillsEntitySystem", true, "MixinNPCKillsEntitySystem"),
             toggle("Correctness", "PortalDeviceSummonPage", true, "MixinPortalDeviceSummonPage"),
-            toggle("Correctness", "RemovalSystem", true, "MixinRemovalSystem", "MixinPortalWorldAccessor"),
+            destructive(
+                    toggle("Correctness", "RemovalSystem", true, "MixinRemovalSystem", "MixinPortalWorldAccessor"),
+                    "starts the saved portal timer of shared instance worlds and changes when they are removed"),
             toggle("Correctness", "StateSupport", true, "MixinStateSupport"),
             toggle("Correctness", "DeployableOwnerComponent", true, "MixinDeployableOwnerComponent"),
             toggle("Correctness", "TeleportToPlayerCommand", true, "MixinTeleportToPlayerCommand"),
-            toggle("Correctness", "TeleportInstanceInteraction", true, "MixinTeleportInstanceInteraction"),
-            toggle("Correctness", "TickingThreadStop", true, "MixinTickingThreadStop"),
+            toggle("Correctness", "StateAliasOrder", false, "MixinStateAliasOrder"),
+            toggle("Correctness", "AnimationWaitSpeed", false, "MixinAnimationWaitSpeed"),
+            toggle("Correctness", "MissingResponseCurve", true, "MixinMissingResponseCurve"),
+            toggle(
+                    "Correctness",
+                    "TargetMissingSection",
+                    true,
+                    "MixinTargetMissingSection",
+                    "MixinTargetMissingSectionLocation"),
+            toggle("Correctness", "ChangeStatTarget", false, "MixinChangeStatTarget"),
+            toggle("Correctness", "FluidDrain", false, "MixinFluidDrain"),
+            toggle(
+                    "Correctness",
+                    "TriggerEffectAnyY",
+                    false,
+                    "MixinTriggerEffectCellKeysDoors",
+                    "MixinTriggerEffectCellKeysReplace"),
+            toggle("Correctness", "SkinGradientTone", true, "MixinSkinGradientTone"),
+            toggle("Correctness", "BrushFluidPlacement", false, "MixinBrushFluidPlacement"),
             using(
                     toggle("Correctness", "TickingThreadStart", true, "MixinTickingThreadStart"),
                     "MixinTickingThreadRunAccess"),
-            toggle("Correctness", "SerializableArchetype", true, "MixinSerializableArchetype"),
-            using(
-                    toggle(
-                            "Correctness",
-                            "WorldOwnership",
-                            true,
-                            "MixinUniverseWorldOwnership",
-                            "MixinUniverseWorldOwnershipV08",
-                            "MixinWorldOwnership",
-                            "MixinWorldOwnershipV08",
-                            "MixinPortalInvalidDestinationSystem"),
-                    "MixinTickingThreadAccess"),
-            toggle(
-                    "Correctness",
-                    "WorldRetirement",
-                    false,
-                    "MixinWorldRetirement",
-                    "MixinInstancesPluginRetirement",
-                    "MixinCreativeHubPluginRetirement"),
-            toggle("Experimental", "Parallel", "CollectVisible", false, "MixinCollectVisibleParallel"),
+            additive(
+                    using(
+                            toggle(
+                                    "Correctness",
+                                    "WorldOwnership",
+                                    true,
+                                    "MixinUniverseWorldOwnershipV08",
+                                    "MixinWorldOwnershipV08",
+                                    "MixinPortalInvalidDestinationSystem"),
+                            "MixinTickingThreadAccess"),
+                    "only makes each world register and stop once by its owner"),
             toggle(
                     "Experimental",
                     "PathfindingBudget",
                     false,
                     "MixinBodyMotionFindBase",
-                    "MixinWorldPathfindingBudget"),
-            toggle(
-                    "Correctness",
-                    "StoredFlockSaving",
-                    true,
-                    "MixinSpawnMarkerTicking",
-                    "MixinSpawnMarkerSpawnSaving",
-                    "MixinSpawnReferenceSaving"),
-            toggle("Correctness", "FluidChangeSaving", true, "MixinFluidChangeSaving"),
-            toggle("Correctness", "FluidRelightSection", true, "MixinFluidRelightSection"),
-            toggle("Correctness", "ServerConfigSaveChain", true, "MixinServerConfigSaveChain"),
-            using(
-                    toggle("Correctness", "TickingThreadAbandon", true, "MixinTickingThreadAbandon"),
-                    "MixinTickingThreadRunAccess"),
-            toggle("Correctness", "WorldTaskQueueClose", true, "MixinWorldTaskQueueClose"),
-            toggle("Correctness", "ServerShutdownWatchdog", true, "MixinServerShutdownWatchdog"),
-            toggle("Correctness", "WorldMapTickingStop", true, "MixinWorldMapTickingStop"),
-            toggle("Correctness", "UniverseDeletedCleanup", true, "MixinUniverseDeletedCleanup"),
-            toggle("Correctness", "MountMovementTeleport", true, "MixinMountMovementTeleport"),
-            toggle("Correctness", "CommonAssetHashCleanup", true, "MixinCommonAssetHashCleanup"),
-            toggle("Correctness", "ObjectiveEntityRemoval", true, "MixinSpawnEntityTransactionRecord"),
-            toggle("Correctness", "FluidDropSection", true, "MixinFluidTickerDropSection"),
-            toggle("Correctness", "SoundChannelEncoding", true, "MixinSoundFileEncoding"),
-            toggle("Correctness", "MessageSelect", true, "MixinMessageSelect"),
-            toggle("Correctness", "ServerManagerShutdown", true, "MixinServerManagerShutdown"),
-            toggle(
-                    "Correctness",
-                    "EntitySectionLoad",
-                    true,
-                    "MixinEntitySectionLoad",
-                    "MixinEntitySectionLoadSpawn",
-                    "MixinTransformSectionLoad"),
-            using(
-                    toggle("Correctness", "PrefabPasteLoaded", true, "MixinPrefabPasteLoaded"),
-                    "MixinPrefabPendingPasteAccess"),
-            toggle(
-                    "Correctness",
-                    "MapMarkerLocking",
-                    true,
-                    "MixinMapMarkerLocking",
-                    "MixinMapMarkerLocking$Provider",
-                    "MixinMapMarkerLocking$Reveal"),
-            toggle("Correctness", "PortalDeviceWorldClose", true, "MixinPortalDeviceWorldClose"),
-            toggle("Correctness", "RocksDbColumnRemoval", true, "MixinRocksDbColumnRemoval"),
-            toggle(
-                    "Correctness",
-                    "RocksDbScanBounds",
-                    true,
-                    "MixinRocksDbScanBounds",
-                    "MixinRocksDbBlockComponentScanBounds"),
-            toggle("Backports", "ShutdownRemoval", true, "MixinShutdownWorldRemoval", "MixinWorldAliveAccess"),
-            toggle("Backports", "ShutdownSaveFailure", true, "MixinShutdownChunkSaveFailure"),
-            toggle("Backports", "StaticLayers", true, "MixinStaticLayerGeneration"),
-            toggle("Backports", "ModelParticleScale", true, "MixinModelParticleScale"));
+                    "MixinWorldPathfindingBudget"));
 
     private static volatile List<MixinToggle> activeToggles = TOGGLES;
 
@@ -574,22 +400,30 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
 
     private static MixinToggle toggle(String category, String key, boolean defaultEnabled, String... mixins) {
         return new MixinToggle(
-                new String[] {"Mixins", category, key}, defaultEnabled, List.of(mixins), false, List.of());
+                new String[] {"Mixins", category, key}, defaultEnabled, List.of(mixins), false, List.of(), null);
     }
 
     private static MixinToggle toggle(
             String category, String group, String key, boolean defaultEnabled, String... mixins) {
         return new MixinToggle(
-                new String[] {"Mixins", category, group, key}, defaultEnabled, List.of(mixins), false, List.of());
+                new String[] {"Mixins", category, group, key}, defaultEnabled, List.of(mixins), false, List.of(), null);
     }
 
     private static MixinToggle runtimeToggle(String key, String... mixins) {
-        return new MixinToggle(new String[] {"Mixins", "Compatibility", key}, true, List.of(mixins), true, List.of());
+        return new MixinToggle(
+                new String[] {"Mixins", "Compatibility", key}, true, List.of(mixins), true, List.of(), null);
     }
 
     private static MixinToggle using(MixinToggle toggle, String... accessors) {
-        return new MixinToggle(
-                toggle.jsonPath, toggle.defaultEnabled, toggle.mixins, toggle.runtimeDependency, List.of(accessors));
+        return toggle.with(List.of(accessors), toggle.worldData);
+    }
+
+    private static MixinToggle additive(MixinToggle toggle, String reason) {
+        return toggle.with(toggle.uses, new WorldData(false, reason));
+    }
+
+    private static MixinToggle destructive(MixinToggle toggle, String reason) {
+        return toggle.with(toggle.uses, new WorldData(true, reason));
     }
 
     private static Set<String> allMixins() {
@@ -625,34 +459,57 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
     }
 
     private void load() {
-        JsonObject config = readConfig(CONFIG_PATH);
-        for (String note : ConfigCheck.check(config, SWITCH_PATHS))
-            System.out.println("[Refixes] " + CONFIG_PATH.getFileName() + ": " + note);
+        String text = readText(CONFIG_PATH);
+        JsonObject config = parseConfig(CONFIG_PATH, text);
+        JsonObject read = config.deepCopy();
+        String duplicates = ConfigCheck.duplicates(text);
+        if (duplicates != null) warn(CONFIG_PATH.getFileName() + ": " + duplicates);
+        List<ConfigCheck.Change> edits = new ArrayList<>();
+        for (String note : ConfigCheck.check(config, SWITCH_PATHS, edits))
+            warn(CONFIG_PATH.getFileName() + ": " + note);
+        boolean checked = !read.equals(config);
         String serverVersion = HytaleVersions.running();
         String versionLabel = serverVersion == null ? "unknown" : serverVersion;
-        if (HytaleVersions.hyinitApi() < REQUIRED_HYINIT_API) {
+        int hyinitApi;
+        try {
+            hyinitApi = HytaleVersions.hyinitApi();
+        } catch (IllegalStateException failure) {
+            disable(
+                    config,
+                    edits,
+                    "hyinit-error:" + versionLabel,
+                    "Early patches are off because " + failure.getMessage() + ". Report this with the stack trace"
+                            + " that follows, and remove other JARs that bundle Hyinit or Mixin classes from"
+                            + " earlyplugins.");
+            failure.printStackTrace(System.out);
+            return;
+        }
+        if (hyinitApi < REQUIRED_HYINIT_API) {
             String hyinit = HytaleVersions.hyinitVersion();
             disable(
                     config,
+                    edits,
                     "hyinit:" + (hyinit == null ? "unknown" : hyinit),
                     "Early patches are off because " + (hyinit == null ? "this Hyinit" : "Hyinit " + hyinit)
-                            + " is older than " + REQUIRED_HYINIT + ". Update Hyinit to " + REQUIRED_HYINIT
-                            + " or newer.");
+                            + " is older than " + EarlyOptions.REQUIRED_HYINIT + ". Update Hyinit to "
+                            + EarlyOptions.REQUIRED_HYINIT + " or newer.");
             return;
         }
-        Set<String> unavailable = unavailable(serverVersion);
+        Set<String> unavailable = unavailable();
         activeToggles = activeToggles(unavailable);
         HytaleLine hytaleLine = HytaleLine.nearest(serverVersion);
-        List<Dependency> versionDependencies = new ArrayList<>(DEPENDENCIES);
-        versionDependencies.addAll(lineDependencies(hytaleLine));
-        dependencies = List.copyOf(versionDependencies);
         targetVersion = hytaleLine.target();
-        ServerVersion.Relation relation = ServerVersion.gate(hytaleLine, serverVersion);
+        HytaleLine.Relation relation = hytaleLine.gate(serverVersion);
         Gate gate = gate(serverVersion, otherServerVersions(config));
         boolean overridden = gate == Gate.OVERRIDDEN;
         boolean unchangedOnly = gate == Gate.UNCHANGED;
         if (gate == Gate.DISABLED) {
-            disable(config, "disabled:" + versionLabel, refusal(relation, versionLabel), unsupported(versionLabel));
+            disable(
+                    config,
+                    edits,
+                    "disabled:" + versionLabel,
+                    refusal(relation, versionLabel),
+                    unsupported(versionLabel, relation));
             return;
         }
         requireFabricMixinSupport(RefixesMixinPlugin.class.getClassLoader());
@@ -662,20 +519,23 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
         } catch (IllegalStateException failure) {
             throw new IllegalStateException(RUNTIME_CONFIG_PATH + ": " + failure.getMessage(), failure);
         }
+        String queueNote = OutgoingQueueLimits.minimumNote(runtimeConfig);
+        if (queueNote != null) warn(queueNote);
         Set<String> required = runtimeDependencies(runtimeConfig);
-        JsonObject effective = withoutUnmetDependencies(config);
+        Map<String, String> unmet = new LinkedHashMap<>();
+        JsonObject effective = withoutUnmetDependencies(config, unmet);
         Set<String> selected = without(selection(effective, required, Set.of()), unavailable);
         Map<String, List<String>> skipped = Map.of();
-        boolean sameMinor = relation == ServerVersion.Relation.NEWER_SAME_MINOR;
+        boolean sameMinor = relation == HytaleLine.Relation.NEWER_SAME_MINOR;
         if (unchangedOnly) {
             Map<String, List<String>> changes;
             try {
                 changes = hyinitChanges(mixinPackage + ".", selected);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-                System.out.println("[Refixes] Could not compare the Hytale " + versionLabel
-                        + " code with the code Refixes was built for (" + failure + ").");
+                warn("Could not compare the Hytale " + versionLabel + " code with the code Refixes was built for ("
+                        + failure + ").");
                 failure.printStackTrace(System.out);
-                disable(config, "disabled:" + versionLabel, unsupported(versionLabel));
+                disable(config, edits, "disabled:" + versionLabel, unsupported(versionLabel, relation));
                 return;
             }
             skipped = skippedSwitches(effective, required, changes, sameMinor);
@@ -692,14 +552,25 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
         EarlyOptions.setPatchCounters(toggleEnabled(config, "Diagnostics", "PatchCounters"));
         EarlyOptions.setVersionGate(
                 (unchangedOnly ? "unchanged:" : overridden ? "overridden:" : "passed:") + versionLabel);
-        EarlyOptions.setChangedSwitches(changedSwitches(config));
-        EarlyOptions.setSkippedSwitches(List.copyOf(skipped.keySet()));
+        EarlyOptions.setChangedSwitches(changedSwitches(config, unmet));
+        List<String> skippedSwitches = new ArrayList<>(unmet.keySet());
+        skippedSwitches.addAll(skipped.keySet());
+        EarlyOptions.setSkippedSwitches(skippedSwitches);
         initialized = true;
         if (overridden) {
-            System.out.println("[Refixes] Version gate overridden for Hytale " + versionLabel + " by "
-                    + OTHER_SERVER_VERSIONS + "=" + ALL_PATCHES + ". Applying configured mixins.");
+            warn("Version gate overridden for Hytale " + versionLabel + " by " + OTHER_SERVER_VERSIONS + "="
+                    + ALL_PATCHES + ". Applying configured mixins.");
         }
-        writeConfig(CONFIG_PATH, serializeMixins(config));
+        for (MixinToggle toggle : TOGGLES) {
+            if (!toggle.defaultEnabled
+                    && !activeToggles.contains(toggle)
+                    && Boolean.TRUE.equals(getOptionalBoolean(config, toggle.jsonPath)))
+                warn(path(toggle) + " is on, but its patch does not exist for Hytale " + versionLabel
+                        + ", so it does nothing on this start.");
+        }
+        int defaults = withoutListedDefaults(config);
+        if (defaults > 0) edits.add(ConfigCheck.defaults(defaults));
+        report(edits, (checked || defaults > 0) && writeConfig(CONFIG_PATH, config));
         System.out.println("[Refixes] === Early mixin patches ===");
         for (String mixin : without(ALL_MIXINS, unavailable).stream().sorted().toList())
             System.out.println("[Refixes]   - " + (selected.contains(mixin) ? "[x] " : "[ ] ") + mixin);
@@ -707,20 +578,33 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             System.out.println("[Refixes] Patch counters are on. Run /patchcounters to read them.");
     }
 
-    private void disable(JsonObject config, String gateState, String... lines) {
+    private void disable(JsonObject config, List<ConfigCheck.Change> changes, String gateState, String... lines) {
+        report(changes, false);
         EarlyOptions.setMixinSelection(Set.of());
         EarlyOptions.setVersionGate(gateState);
-        EarlyOptions.setChangedSwitches(changedSwitches(config));
+        EarlyOptions.setChangedSwitches(changedSwitches(config, Map.of()));
         initialized = true;
-        for (String line : lines) System.out.println("[Refixes] " + line);
+        for (String line : lines) warn(line);
     }
 
-    private static String unsupported(String versionLabel) {
+    private static void report(List<ConfigCheck.Change> changes, boolean written) {
+        for (ConfigCheck.Change change : changes) warn(CONFIG_PATH.getFileName() + ": " + change.line(written));
+    }
+
+    private static void warn(String line) {
+        System.out.println("[Refixes] " + line);
+        EarlyOptions.addStartupNote(line);
+    }
+
+    private static String unsupported(String versionLabel, HytaleLine.Relation relation) {
         return "Early mixins disabled for Hytale " + versionLabel + ". Refixes supports Hytale "
-                + String.join(" and ", TARGET_SERVER_VERSIONS) + ". Update Refixes for this server version.";
+                + String.join(" and ", TARGET_SERVER_VERSIONS) + ". "
+                + (relation == HytaleLine.Relation.OLDER
+                        ? "Update Hytale to a supported version."
+                        : "Update Refixes for this server version.");
     }
 
-    private static String refusal(ServerVersion.Relation relation, String versionLabel) {
+    private static String refusal(HytaleLine.Relation relation, String versionLabel) {
         String madeFor = ", the version this Refixes build was made for.";
         return switch (relation) {
             case OLDER ->
@@ -732,7 +616,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                         + " is " + NEVER + ".";
             case NEWER_MINOR ->
                 "Hytale " + versionLabel + " is newer than " + targetVersion + madeFor
-                        + " On versions after Hytale " + ServerVersion.minor(targetVersion)
+                        + " On versions after Hytale " + HytaleLine.minor(targetVersion)
                         + " early patches apply only when " + OTHER_SERVER_VERSIONS + " is " + ALL_NEWER_VERSIONS
                         + " or " + ALL_PATCHES + ".";
             default -> "Refixes cannot compare the Hytale version " + versionLabel + " with " + targetVersion + madeFor;
@@ -744,46 +628,35 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             throws ReflectiveOperationException {
         Class<?> api = Class.forName(
                 "cc.irori.hyinit.shared.HyinitDiagnostics", false, RefixesMixinPlugin.class.getClassLoader());
-        return hyinitChanges(
-                (Map<String, Object>) api.getMethod("snapshot").invoke(null), targetVersion, prefix, mixins);
-    }
-
-    @SuppressWarnings("unchecked")
-    static Map<String, List<String>> hyinitChanges(
-            Map<String, Object> snapshot, String target, String prefix, Set<String> mixins) {
-        int compared = 0;
-        for (Map<?, ?> check : (List<Map<?, ?>>) snapshot.get("fingerprintChecks")) {
-            if (!HYINIT_PLUGIN_ID.equals(check.get("pluginId"))) continue;
-            if (!"compared".equals(check.get("status")) || !"checked".equals(check.get("usedMembers")))
-                throw new IllegalStateException("Hyinit could not compare the fingerprints of " + check.get("jar"));
-            if (!(check.get("baseline") instanceof String baseline)
-                    || ServerVersion.relation(target, baseline) != ServerVersion.Relation.TARGET)
-                throw new IllegalStateException("Hyinit compared " + check.get("jar") + " with Hytale "
-                        + check.get("baseline") + ", not with Hytale " + target);
-            compared++;
-        }
-        if (compared == 0)
-            throw new IllegalStateException(
-                    "Hyinit " + snapshot.get("hyinitVersion") + " did not compare the Refixes fingerprints");
+        Object baseline = api.getMethod("comparedBaseline", String.class).invoke(null, HYINIT_PLUGIN_ID);
+        if (!(baseline instanceof String compared))
+            throw new IllegalStateException("Hyinit did not compare the fingerprints of every Refixes JAR");
+        if (HytaleLine.relation(targetVersion, compared) != HytaleLine.Relation.TARGET)
+            throw new IllegalStateException("Hyinit compared the Refixes fingerprints with Hytale " + compared
+                    + ", not with Hytale " + targetVersion);
         Map<String, List<String>> changes = new LinkedHashMap<>();
-        for (Map<?, ?> changed : (List<Map<?, ?>>) snapshot.get("changedTargets")) {
-            String mixin = (String) changed.get("mixin");
-            if (!mixin.startsWith(prefix)) continue;
-            String name = mixin.substring(prefix.length());
-            if (!mixins.contains(name)) continue;
-            Object member = changed.get("member");
-            Object baseline = changed.get("baseline");
-            changes.computeIfAbsent(name, unused -> new ArrayList<>())
-                    .add(changed.get("kind") + " " + changed.get("class") + (member == null ? "" : "." + member) + " "
-                            + changed.get("status") + (baseline == null ? "" : " since Hytale " + baseline));
-        }
+        ((Map<String, List<Map<String, String>>>)
+                        api.getMethod("changedMixins", String.class).invoke(null, HYINIT_PLUGIN_ID))
+                .forEach((mixin, entries) -> {
+                    if (!mixin.startsWith(prefix)) return;
+                    String name = mixin.substring(prefix.length());
+                    if (!mixins.contains(name)) return;
+                    List<String> reasons = new ArrayList<>();
+                    for (Map<String, String> entry : entries) {
+                        String member = entry.get("member");
+                        String since = entry.get("baseline");
+                        reasons.add(entry.get("kind") + " " + entry.get("class") + (member == null ? "" : "." + member)
+                                + " " + entry.get("status") + (since == null ? "" : " since Hytale " + since));
+                    }
+                    changes.put(name, List.copyOf(reasons));
+                });
         return changes;
     }
 
     static Gate gate(String serverVersion, String otherServerVersions) {
         HytaleLine hytaleLine = HytaleLine.nearest(serverVersion);
-        ServerVersion.Relation relation = ServerVersion.gate(hytaleLine, serverVersion);
-        if (relation == ServerVersion.Relation.TARGET) return Gate.ALL;
+        HytaleLine.Relation relation = hytaleLine.gate(serverVersion);
+        if (relation == HytaleLine.Relation.TARGET) return Gate.ALL;
         if (otherServerVersions.equals(ALL_PATCHES) && hytaleLine.covers(serverVersion)) return Gate.OVERRIDDEN;
         boolean unchanged = switch (relation) {
             case NEWER_SAME_MINOR -> !otherServerVersions.equals(NEVER);
@@ -803,20 +676,10 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                 : OTHER_SERVER_VERSIONS_DEFAULT;
     }
 
-    private Set<String> unavailable(String serverVersion) {
+    private Set<String> unavailable() {
         Set<String> unavailable = new HashSet<>();
-        ClassLoader loader = RefixesMixinPlugin.class.getClassLoader();
         for (String mixin : ALL_MIXINS) {
-            String resource = mixinPackage.replace('.', '/') + "/" + mixin + ".class";
-            try (InputStream input = loader.getResourceAsStream(resource)) {
-                if (input == null) continue;
-                ClassNode node = new ClassNode();
-                new ClassReader(input.readAllBytes())
-                        .accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-                if (!MixinAnnotations.applies(node, serverVersion)) unavailable.add(mixin);
-            } catch (IOException failure) {
-                throw new IllegalStateException("Could not read " + resource + " from the Refixes JAR", failure);
-            }
+            if (!HytaleVersions.mixinApplied(mixinPackage + "." + mixin)) unavailable.add(mixin);
         }
         return Set.copyOf(unavailable);
     }
@@ -864,15 +727,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                 skipped.put(path(toggle), List.of(SAME_VERSION_REASON));
                 continue;
             }
-            String runtimeRecovery = RUNTIME_RECOVERY_SWITCHES.get(path(toggle));
-            if (runtimeRecovery != null) {
-                skipped.put(
-                        path(toggle),
-                        List.of("it " + runtimeRecovery + " for a Runtime.Recovery feature, and Recovery switches"
-                                + " apply only on the version Refixes was built for"));
-                continue;
-            }
-            WorldData worldData = WORLD_DATA_SWITCHES.get(path(toggle));
+            WorldData worldData = toggle.worldData;
             if (worldData != null && worldData.destructive()) {
                 skipped.put(
                         path(toggle),
@@ -884,7 +739,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                 skipped.put(
                         path(toggle),
                         List.of("it " + worldData.reason() + ", and switches that write, load or order world data"
-                                + " apply only on Hytale " + ServerVersion.minor(targetVersion) + " versions"));
+                                + " apply only on Hytale " + HytaleLine.minor(targetVersion) + " versions"));
                 continue;
             }
             List<String> reasons = new ArrayList<>();
@@ -895,7 +750,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
         }
         for (boolean cascaded = true; cascaded; ) {
             cascaded = false;
-            for (Dependency dependency : dependencies) {
+            for (Dependency dependency : DEPENDENCIES) {
                 if (skipped.containsKey(dependency.dependency())
                         && !skipped.containsKey(dependency.feature())
                         && toggleEnabled(config, toggle(dependency.feature()))) {
@@ -909,12 +764,12 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
     }
 
     private static void printUnchanged(String versionLabel, int switches, Map<String, List<String>> skipped) {
-        System.out.println("[Refixes] Hytale " + versionLabel + " is newer than " + targetVersion
+        warn("Hytale " + versionLabel + " is newer than " + targetVersion
                 + ", the version this Refixes build was made for. Applied " + (switches - skipped.size())
                 + " patches whose Hytale code is unchanged, skipped " + skipped.size() + ".");
         for (Map.Entry<String, List<String>> entry : skipped.entrySet()) {
-            System.out.println("[Refixes]   - " + entry.getKey());
-            for (String reason : entry.getValue()) System.out.println("[Refixes]       " + reason);
+            warn("  - " + entry.getKey());
+            for (String reason : entry.getValue()) warn("      " + reason);
         }
     }
 
@@ -925,8 +780,6 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             required.add("MixinBlockComponentSectionAccess");
         if (cleaner && getBoolean(runtimeConfig, "Runtime", "Recovery", "UnknownBlockCleaner", "ScanFluids"))
             required.add("MixinFluidSection");
-        if (getBoolean(runtimeConfig, "Runtime", "Recovery", "Watchdog", "AutoRestartWorlds"))
-            required.add("MixinTickingThreadAccess");
         if (getBoolean(runtimeConfig, "Runtime", "Tuning", "AiTickThrottler", "Enabled")) {
             required.add("MixinThrottleFreezeSave");
             required.add("MixinFrozenOwnership");
@@ -942,31 +795,22 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                         getOptionalBoolean(runtimeConfig, "Runtime", "Tuning", "PerPlayerHotRadius", "Enabled")))
             required.add("MixinChunkTrackerRadiusWrites");
         if (idlePlayer) required.add("MixinPlayerRadiusWrites");
-        if (!Boolean.FALSE.equals(getOptionalBoolean(runtimeConfig, "Runtime", "Features", "ChunkLoader", "Enabled")))
-            required.add("MixinChunkUnloadCommand");
         return required;
     }
 
-    private static List<Dependency> lineDependencies(HytaleLine line) {
-        return switch (line) {
-            case V07 -> DEPENDENCIES_07;
-            case V08 -> DEPENDENCIES_08;
-        };
-    }
-
-    private static JsonObject withoutUnmetDependencies(JsonObject config) {
+    private static JsonObject withoutUnmetDependencies(JsonObject config, Map<String, String> unmet) {
         JsonObject effective = config.deepCopy();
         for (boolean cascaded = true; cascaded; ) {
             cascaded = false;
-            for (Dependency dependency : dependencies) {
+            for (Dependency dependency : DEPENDENCIES) {
                 MixinToggle feature = toggle(dependency.feature());
                 if (!activeToggles.contains(feature)
                         || !toggleEnabled(effective, feature)
                         || toggleEnabled(effective, toggle(dependency.dependency()))) continue;
                 setBoolean(effective, feature.jsonPath, false);
-                System.out.println("[Refixes] " + dependency.feature() + " is off on this start because it needs "
-                        + dependency.dependency() + ", which is off. Turn on " + dependency.dependency() + " in "
-                        + CONFIG_PATH + " to use it.");
+                unmet.put(dependency.feature(), dependency.dependency());
+                warn(dependency.feature() + " is off on this start because it needs " + dependency.dependency()
+                        + ", which is off. Turn on " + dependency.dependency() + " in " + CONFIG_PATH + " to use it.");
                 cascaded = true;
             }
         }
@@ -994,13 +838,15 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
         return value == null ? toggle.defaultEnabled : value;
     }
 
-    private static List<String> changedSwitches(JsonObject config) {
+    private static List<String> changedSwitches(JsonObject config, Map<String, String> unmet) {
         List<String> changed = new ArrayList<>();
         if (!otherServerVersions(config).equals(OTHER_SERVER_VERSIONS_DEFAULT))
             changed.add(OTHER_SERVER_VERSIONS + "=" + otherServerVersions(config));
         for (MixinToggle toggle : activeToggles) {
+            String dependency = unmet.get(path(toggle));
             boolean enabled = toggleEnabled(config, toggle);
-            if (enabled != toggle.defaultEnabled) changed.add(path(toggle) + "=" + enabled);
+            if (dependency != null) changed.add(path(toggle) + "=false (needs " + dependency + ", which is off)");
+            else if (enabled != toggle.defaultEnabled) changed.add(path(toggle) + "=" + enabled);
         }
         return changed;
     }
@@ -1030,57 +876,95 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
     }
 
     private static JsonObject readConfig(Path path) {
-        if (!Files.isRegularFile(path)) return new JsonObject();
-        try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-            JsonElement element = JsonParser.parseReader(reader);
-            if (!element.isJsonObject())
-                throw new IllegalStateException("Malformed Refixes config at " + path + ": root must be a JSON object");
-            return element.getAsJsonObject();
-        } catch (Exception failure) {
+        return parseConfig(path, readText(path));
+    }
+
+    private static String readText(Path path) {
+        if (!Files.isRegularFile(path)) return "{}";
+        try {
+            return Files.readString(path, StandardCharsets.UTF_8);
+        } catch (IOException failure) {
             throw new IllegalStateException(
                     "Malformed Refixes config at " + path + ": " + failure.getMessage(), failure);
         }
     }
 
-    private static JsonObject serializeMixins(JsonObject config) {
-        config.addProperty(OTHER_SERVER_VERSIONS, otherServerVersions(config));
-        JsonObject mixins = config.get("Mixins") instanceof JsonObject existing ? existing : new JsonObject();
-        config.add("Mixins", mixins);
-        for (String category : CATEGORIES) {
-            for (MixinToggle toggle : activeToggles) {
-                if (toggle.jsonPath[1].equals(category)) {
-                    if (!(mixins.get(category) instanceof JsonObject)) mixins.add(category, new JsonObject());
-                    break;
-                }
-            }
+    private static JsonObject parseConfig(Path path, String text) {
+        JsonElement element;
+        try {
+            element = JsonParser.parseString(text);
+        } catch (Exception failure) {
+            throw new IllegalStateException(
+                    "Malformed Refixes config at " + path + ": " + failure.getMessage(), failure);
         }
-        for (MixinToggle toggle : activeToggles) {
-            if (getOptionalBoolean(config, toggle.jsonPath) == null)
-                setBoolean(config, toggle.jsonPath, toggle.defaultEnabled);
-        }
-        return config;
+        if (!element.isJsonObject())
+            throw new IllegalStateException("Malformed Refixes config at " + path + ": root must be a JSON object");
+        return element.getAsJsonObject();
     }
 
-    private static void writeConfig(Path path, JsonObject config) {
+    private static int withoutListedDefaults(JsonObject config) {
+        if (!config.has(OTHER_SERVER_VERSIONS) || !(config.get("Mixins") instanceof JsonObject mixins)) return 0;
+        for (String category : CATEGORIES) {
+            if (!(mixins.get(category) instanceof JsonObject)) return 0;
+        }
+        int removed = 0;
+        if (OTHER_SERVER_VERSIONS_DEFAULT.equals(otherServerVersions(config))) {
+            config.remove(OTHER_SERVER_VERSIONS);
+            removed++;
+        }
+        for (MixinToggle toggle : TOGGLES) {
+            Boolean value = getOptionalBoolean(config, toggle.jsonPath);
+            if (value != null && value == toggle.defaultEnabled) {
+                removeLeaf(config, toggle.jsonPath);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    private static void removeLeaf(JsonObject root, String[] path) {
+        JsonObject[] parents = new JsonObject[path.length];
+        JsonObject current = root;
+        for (int i = 0; i < path.length - 1; i++) {
+            parents[i] = current;
+            current = current.getAsJsonObject(path[i]);
+        }
+        current.remove(path[path.length - 1]);
+        for (int i = path.length - 2; i >= 0 && current.isEmpty(); i--) {
+            parents[i].remove(path[i]);
+            current = parents[i];
+        }
+    }
+
+    private static boolean writeConfig(Path path, JsonObject config) {
         String content = new GsonBuilder().setPrettyPrinting().create().toJson(config);
         try {
-            if (Files.isRegularFile(path)) {
-                if (Files.readString(path, StandardCharsets.UTF_8).equals(content)) return;
-                Files.copy(path, path.resolveSibling(path.getFileName() + ".bak"), StandardCopyOption.REPLACE_EXISTING);
-            }
-            Files.createDirectories(path.getParent());
-            Path temporary =
-                    Files.createTempFile(path.getParent(), path.getFileName().toString(), ".tmp");
+            Path target = Files.exists(path) ? path.toRealPath() : path.toAbsolutePath();
+            Files.createDirectories(target.getParent());
+            Path temporary = Files.createTempFile(
+                    target.getParent(), target.getFileName().toString(), ".tmp");
             try {
+                if (Files.isRegularFile(target)) {
+                    Files.copy(
+                            target,
+                            target.resolveSibling(target.getFileName() + ".bak"),
+                            StandardCopyOption.REPLACE_EXISTING);
+                    PosixFileAttributeView source = Files.getFileAttributeView(target, PosixFileAttributeView.class);
+                    PosixFileAttributeView copy = Files.getFileAttributeView(temporary, PosixFileAttributeView.class);
+                    if (source != null && copy != null)
+                        copy.setPermissions(source.readAttributes().permissions());
+                }
                 Files.writeString(temporary, content, StandardCharsets.UTF_8);
-                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                return true;
             } finally {
                 Files.deleteIfExists(temporary);
             }
         } catch (IOException | RuntimeException failure) {
-            System.out.println("[Refixes] WARNING: could not update " + path + " (" + failure
+            warn("WARNING: could not update " + path + " (" + failure
                     + "). The selected patches are applied; the file keeps its previous content.");
             failure.printStackTrace(System.out);
+            return false;
         }
     }
 

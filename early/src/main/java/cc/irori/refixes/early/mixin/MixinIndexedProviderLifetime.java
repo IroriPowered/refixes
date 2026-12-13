@@ -75,7 +75,9 @@ public abstract class MixinIndexedProviderLifetime {
         }
     }
 
-    @WrapMethod(method = {"beginRecovery", "revertRecovery"})
+    @WrapMethod(
+            method = {"beginRecovery", "revertRecovery"},
+            require = 2)
     private void refixes$recoverAfterClose(Path file, Path recoveryPath, Operation<Void> original) throws IOException {
         IndexedStorageLifetime.await(RetiredWorlds.afterRelease(
                 file.getFileName().toString(), file, () -> {

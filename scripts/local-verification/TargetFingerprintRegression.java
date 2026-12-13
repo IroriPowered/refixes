@@ -2,6 +2,7 @@ package cc.irori.refixes.early;
 
 import static local.hyinit.verify.RegressionRunner.require;
 
+import cc.irori.hyinit.LoaderDiagnostics;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.InputStreamReader;
@@ -48,30 +49,25 @@ public final class TargetFingerprintRegression {
 
     private static void verifyHyinitChanges() throws Exception {
         List<Map<String, Object>> targets = List.of(
-                changedTarget("cc.irori.refixes.early.mixin.MixinWorldConfig", "method", "changed", "0.7.7"),
-                changedTarget("cc.irori.refixes.early.mixin.MixinMountPlugin", "at", "missing", "0.7.7"),
+                changedTarget("cc.irori.refixes.early.mixin.MixinWorldConfig", "method", "changed", "0.8.0"),
+                changedTarget("cc.irori.refixes.early.mixin.MixinMountPlugin", "at", "missing", "0.8.0"),
                 changedTarget("cc.irori.refixes.early.mixin.MixinMountPlugin", "call", "missing", null),
-                changedTarget("cc.irori.refixes.early.mixin.MixinTickSleep", "method", "changed", "0.7.7"),
-                changedTarget("other.plugin.mixin.MixinWorldConfig", "method", "changed", "0.7.7"));
-        Map<String, List<String>> changes = hyinitChanges(targets, List.of(fingerprintCheck("compared", "checked", "0.7.7")));
+                changedTarget("cc.irori.refixes.early.mixin.MixinTickSleep", "method", "changed", "0.8.0"),
+                changedTarget("other.plugin.mixin.MixinWorldConfig", "method", "changed", "0.8.0"));
+        Map<String, List<String>> changes = hyinitChanges(targets, List.of(fingerprintCheck("compared", "checked", "0.8.0")));
         require(changes.keySet().equals(Set.of("MixinWorldConfig", "MixinMountPlugin")),
                 "Hyinit changed targets must map to the selected Refixes mixins only: " + changes);
         require(changes.get("MixinMountPlugin").equals(List.of(
-                        "at com.hypixel.Target.member()V missing since Hytale 0.7.7", "call com.hypixel.Target.member()V missing")),
+                        "at com.hypixel.Target.member()V missing since Hytale 0.8.0", "call com.hypixel.Target.member()V missing")),
                 "a Hyinit changed target must name its kind, member, status and baseline: " + changes);
-        require(hyinitChanges(List.of(), List.of(fingerprintCheck("compared", "checked", "0.7.7.1"))).isEmpty(),
+        require(hyinitChanges(List.of(), List.of(fingerprintCheck("compared", "checked", "0.8.0.1"))).isEmpty(),
                 "a comparison against a hotfix build of the target without changes must report none");
-        Map<String, String> other = new HashMap<>(fingerprintCheck("compared", "checked", "0.7.7"));
-        other.put("pluginId", "Other:Plugin");
-        List<List<Map<String, String>>> refused = List.of(
+        List<List<Map<String, Object>>> refused = List.of(
                 List.of(),
-                List.of(other),
-                List.of(fingerprintCheck("failed", "checked", null)),
-                List.of(fingerprintCheck("notShipped", "checked", null)),
-                List.of(fingerprintCheck("compared", "failed", "0.7.7")),
-                List.of(fingerprintCheck("compared", "checked", "0.7.6")),
-                List.of(fingerprintCheck("compared", "checked", "0.7.7"), fingerprintCheck("failed", "checked", null)));
-        for (List<Map<String, String>> checks : refused) {
+                List.of(fingerprintCheck("compared", "checked", "0.7.7")),
+                List.of(fingerprintCheck("compared", "checked", "0.8.1")),
+                List.of(fingerprintCheck("compared", "checked", "0.9.0-pre.1")));
+        for (List<Map<String, Object>> checks : refused) {
             try {
                 hyinitChanges(List.of(), checks);
             } catch (IllegalStateException expected) {
@@ -80,19 +76,16 @@ public final class TargetFingerprintRegression {
             throw new AssertionError("a comparison Hyinit did not finish must not count as unchanged: " + checks);
         }
     }
-    
+
     private static Map<String, List<String>> hyinitChanges(
-            List<Map<String, Object>> targets, List<Map<String, String>> checks) {
-        Map<String, Object> snapshot = new HashMap<>();
-        snapshot.put("hyinitVersion", "0.5.0");
-        snapshot.put("changedTargets", targets);
-        snapshot.put("fingerprintChecks", checks);
+            List<Map<String, Object>> targets, List<Map<String, Object>> checks) throws Exception {
+        LoaderDiagnostics.WRITER.setChangedTargets(targets, checks);
         return RefixesMixinPlugin.hyinitChanges(
-                snapshot, "0.7.7", "cc.irori.refixes.early.mixin.", Set.of("MixinWorldConfig", "MixinMountPlugin"));
+                "cc.irori.refixes.early.mixin.", Set.of("MixinWorldConfig", "MixinMountPlugin"));
     }
-    
-    private static Map<String, String> fingerprintCheck(String status, String usedMembers, String baseline) {
-        Map<String, String> entry = new HashMap<>();
+
+    private static Map<String, Object> fingerprintCheck(String status, String usedMembers, String baseline) {
+        Map<String, Object> entry = new HashMap<>();
         entry.put("jar", "refixes.jar");
         entry.put("pluginId", "IroriPowered:Refixes");
         entry.put("status", status);
@@ -105,6 +98,7 @@ public final class TargetFingerprintRegression {
     private static Map<String, Object> changedTarget(String mixin, String kind, String status, String baseline) {
         Map<String, Object> target = new HashMap<>();
         target.put("jar", "refixes.jar");
+        target.put("pluginId", "IroriPowered:Refixes");
         target.put("mixin", mixin);
         target.put("class", "com.hypixel.Target");
         target.put("member", "member()V");
@@ -127,14 +121,18 @@ public final class TargetFingerprintRegression {
         Map<?, ?> always = (Map<?, ?>) skipped.invoke(null, config, Set.of(), Map.of(), false);
         Set<String> defaultWorldData = new HashSet<>();
         Set<String> defaultDestructive = new HashSet<>();
-        for (Map.Entry<?, ?> worldData : ((Map<?, ?>) field("WORLD_DATA_SWITCHES").get(null)).entrySet()) {
-            Object entry = toggle.invoke(null, worldData.getKey());
-            if (!(boolean) enabled.invoke(null, config, entry)
+        Method worldDataOf = toggleType.getDeclaredMethod("worldData");
+        worldDataOf.setAccessible(true);
+        for (Object entry : toggles) {
+            Object worldData = worldDataOf.invoke(entry);
+            if (worldData == null
+                    || !(boolean) enabled.invoke(null, config, entry)
                     || ((Set<?>) toggleMixins.invoke(null, entry, Set.of())).isEmpty()) continue;
-            defaultWorldData.add((String) worldData.getKey());
-            Method destructive = worldData.getValue().getClass().getDeclaredMethod("destructive");
+            String key = (String) path.invoke(null, entry);
+            defaultWorldData.add(key);
+            Method destructive = worldData.getClass().getDeclaredMethod("destructive");
             destructive.setAccessible(true);
-            if ((boolean) destructive.invoke(worldData.getValue())) defaultDestructive.add((String) worldData.getKey());
+            if ((boolean) destructive.invoke(worldData)) defaultDestructive.add(key);
         }
         require(always.keySet().equals(defaultWorldData),
                 "on another minor version unchanged code must skip exactly the enabled world data switches: "
@@ -151,27 +149,29 @@ public final class TargetFingerprintRegression {
         for (String mixin : List.of("MixinSaveCompletionWorld", "MixinChunkSaveQueueOrder", "MixinBlockSectionSaveMarks"))
             require(!selected.contains(mixin), "a world data switch must be left out: " + mixin);
 
-        Map<?, ?> cascade =
+        Map<?, ?> pacing =
                 (Map<?, ?>) skipped.invoke(null, config, Set.of(), Map.of("MixinSetupConfigPacing", List.of("changed")), false);
-        require(extra(cascade, always)
-                        .equals(Set.of("Mixins.Correctness.SetupPacing", "Mixins.Correctness.OutgoingQueueLimits")),
-                "a switch that needs a skipped switch must be skipped too: " + cascade);
+        require(extra(pacing, always).equals(Set.of("Mixins.Correctness.OutgoingQueueLimits")),
+                "changed setup pacing code must skip the queue limits as one switch: " + pacing);
+        Set<?> unpaced = (Set<?>) selection.invoke(null, config, Set.of(), pacing.keySet());
+        for (String mixin : List.of("MixinQuicheChannel", "MixinNettyChannelConnection", "MixinSetupAssetPacing"))
+            require(!unpaced.contains(mixin), "queue limits must never apply without setup pacing: " + mixin);
 
-        Set<String> watchdog = Set.of("MixinTickingThreadAccess");
-        Map<?, ?> base = (Map<?, ?>) skipped.invoke(null, config, watchdog, Map.of(), false);
-        require(base.containsKey("Mixins.Correctness.WorldOwnership") && base.containsKey("Mixins.Compatibility.Watchdog"),
-                "world ownership and the watchdog must be skipped on another version: " + base.keySet());
-        selected = (Set<?>) selection.invoke(null, config, watchdog, base.keySet());
+        Set<String> noRuntime = Set.of();
+        Map<?, ?> base = (Map<?, ?>) skipped.invoke(null, config, noRuntime, Map.of(), false);
+        require(base.containsKey("Mixins.Correctness.WorldOwnership"),
+                "world ownership must be skipped on another version: " + base.keySet());
+        selected = (Set<?>) selection.invoke(null, config, noRuntime, base.keySet());
         Set<Object> kept = new HashSet<>();
         for (Object entry : toggles) {
             if (!(boolean) enabled.invoke(null, config, entry) || base.containsKey(path.invoke(null, entry))) continue;
-            Set<?> entryMixins = (Set<?>) toggleMixins.invoke(null, entry, watchdog);
+            Set<?> entryMixins = (Set<?>) toggleMixins.invoke(null, entry, noRuntime);
             require(selected.containsAll(entryMixins), "a kept switch must keep all of its mixins: " + path.invoke(null, entry));
             kept.addAll(entryMixins);
         }
         for (Object entry : toggles) {
             if (!base.containsKey(path.invoke(null, entry))) continue;
-            for (Object mixin : (Set<?>) toggleMixins.invoke(null, entry, watchdog)) {
+            for (Object mixin : (Set<?>) toggleMixins.invoke(null, entry, noRuntime)) {
                 if (!kept.contains(mixin))
                     require(!selected.contains(mixin), "a mixin only skipped switches use must be left out: " + mixin);
             }
@@ -188,35 +188,30 @@ public final class TargetFingerprintRegression {
         JsonObject recovery = new JsonObject();
         JsonObject switches = new JsonObject();
         JsonObject category = new JsonObject();
-        category.addProperty("TickSurvival", true);
+        category.addProperty("CorruptSectionReset", true);
         switches.add("Recovery", category);
         recovery.add("Mixins", switches);
         Map<?, ?> same = (Map<?, ?>) skipped.invoke(null, recovery, Set.of(), Map.of(), false);
-        require(extra(same, always).equals(Set.of("Mixins.Recovery.TickSurvival")),
+        require(extra(same, always).equals(Set.of("Mixins.Recovery.CorruptSectionReset")),
                 "an enabled Recovery switch must be skipped on another version even with unchanged code: " + same);
 
-        Map<?, ?> sameMinor = (Map<?, ?>) skipped.invoke(null, config, watchdog, Map.of(), true);
-        require(extra(sameMinor, Map.of()).equals(union(defaultDestructive, "Mixins.Compatibility.Watchdog")),
-                "on the same minor version only destructive world data switches and the watchdog runtime Recovery"
-                        + " switch may be skipped: " + sameMinor);
-        selected = (Set<?>) selection.invoke(null, config, watchdog, sameMinor.keySet());
+        Map<?, ?> sameMinor = (Map<?, ?>) skipped.invoke(null, config, noRuntime, Map.of(), true);
+        require(extra(sameMinor, Map.of()).equals(defaultDestructive),
+                "on the same minor version only destructive world data switches may be skipped: " + sameMinor);
+        selected = (Set<?>) selection.invoke(null, config, noRuntime, sameMinor.keySet());
         for (String additive : defaultWorldData) {
             if (defaultDestructive.contains(additive)) continue;
-            for (Object mixin : (Set<?>) toggleMixins.invoke(null, toggle.invoke(null, additive), watchdog))
+            for (Object mixin : (Set<?>) toggleMixins.invoke(null, toggle.invoke(null, additive), noRuntime))
                 require(selected.contains(mixin), "an unchanged additive world data switch must apply on the same minor"
                         + " version: " + additive + " " + mixin);
         }
-        Map<?, ?> sameMinorCleaner = (Map<?, ?>)
-                skipped.invoke(null, config, Set.of("MixinBlockComponentSectionAccess"), Map.of(), true);
-        require(sameMinorCleaner.keySet().equals(union(defaultDestructive, "Mixins.Compatibility.UnknownBlockCleaner")),
-                "the block cleaner runtime Recovery switch stays target-only: " + sameMinorCleaner);
         Map<?, ?> sameMinorChanged = (Map<?, ?>)
                 skipped.invoke(null, config, Set.of(), Map.of("MixinChunkSaveQueueOrder", List.of("changed")), true);
         require(sameMinorChanged.keySet().equals(union(defaultDestructive, "Mixins.Correctness.ChunkSaveQueueOrder")),
                 "on the same minor version an additive world data switch with changed code must be skipped: "
                         + sameMinorChanged);
         Map<?, ?> sameMinorRecovery = (Map<?, ?>) skipped.invoke(null, recovery, Set.of(), Map.of(), true);
-        require(sameMinorRecovery.keySet().equals(union(defaultDestructive, "Mixins.Recovery.TickSurvival")),
+        require(sameMinorRecovery.keySet().equals(union(defaultDestructive, "Mixins.Recovery.CorruptSectionReset")),
                 "Recovery switches stay target-only on the same minor version: " + sameMinorRecovery);
     }
 

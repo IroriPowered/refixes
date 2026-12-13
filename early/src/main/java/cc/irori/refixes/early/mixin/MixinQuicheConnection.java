@@ -3,6 +3,7 @@ package cc.irori.refixes.early.mixin;
 import cc.irori.refixes.early.duck.QuicheQueueOwner;
 import cc.irori.refixes.early.duck.QuicheTransportWritable;
 import cc.irori.refixes.early.util.IncidentCounters;
+import cc.irori.refixes.early.util.QuicheCalls;
 import cc.irori.refixes.early.util.QuicheQueueBudget;
 import com.hypixel.hytale.lib.quiche.QuicheChannel;
 import com.hypixel.hytale.lib.quiche.QuicheNative;
@@ -69,7 +70,7 @@ public abstract class MixinQuicheConnection implements QuicheQueueOwner {
     private boolean refixes$closeOnQueueOverflow(boolean stopping) {
         if (!refixes$queueBudget.overflowed() || refixes$queueCloseRequested) return stopping;
         refixes$queueCloseRequested = true;
-        if (!QuicheNative.connIsClosed(connHandle) && !QuicheNative.connIsDraining(connHandle)) {
+        if (!QuicheNative.connIsClosed(connHandle) && !QuicheCalls.connIsDraining(connHandle)) {
             IncidentCounters.QUICHE_QUEUE_LIMIT_DISCONNECTS.increment();
             LOGGER.atWarning().log("Outgoing packet queue limit exceeded for %s", dcidLabel);
             FormattedMessage message = new FormattedMessage();
@@ -112,7 +113,7 @@ public abstract class MixinQuicheConnection implements QuicheQueueOwner {
     private void refixes$probeStoppedStreams(CallbackInfo ci) {
         if (!refixes$recvApplied) return;
         refixes$recvApplied = false;
-        if (QuicheNative.connIsClosed(connHandle) || QuicheNative.connIsDraining(connHandle)) return;
+        if (QuicheNative.connIsClosed(connHandle) || QuicheCalls.connIsDraining(connHandle)) return;
         for (QuicheChannel channel : streams.values()) {
             if (((QuicheTransportWritable) (Object) channel).refixes$probeAfterRecv(connHandle)) return;
         }

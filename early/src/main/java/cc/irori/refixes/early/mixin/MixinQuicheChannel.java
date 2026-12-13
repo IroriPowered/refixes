@@ -3,6 +3,7 @@ package cc.irori.refixes.early.mixin;
 import cc.irori.refixes.early.duck.QuicheDrainSignal;
 import cc.irori.refixes.early.duck.QuicheQueueOwner;
 import cc.irori.refixes.early.duck.QuicheTransportWritable;
+import cc.irori.refixes.early.util.QuicheCalls;
 import cc.irori.refixes.early.util.QuicheQueueBudget;
 import cc.irori.refixes.early.util.SetupAssetPacing;
 import com.hypixel.hytale.lib.quiche.QuicheChannel;
@@ -238,7 +239,7 @@ public abstract class MixinQuicheChannel implements QuicheTransportWritable, Qui
                 || (!refixes$sentData && networkChannel != NetworkChannel.Voice)
                 || refixes$localShutdown
                 || writable.get()) return false;
-        long capacity = QuicheNative.connStreamCapacity(connection, streamId);
+        long capacity = QuicheCalls.connStreamCapacity(connection, streamId);
         if (capacity == QuicheNative.QuicheError.STREAM_STOPPED.code()
                 || capacity == QuicheNative.QuicheError.INVALID_STREAM_STATE.code()) {
             refixes$stopSending(connection, capacity);
@@ -249,7 +250,7 @@ public abstract class MixinQuicheChannel implements QuicheTransportWritable, Qui
 
     @Unique
     private void refixes$stopSending(MemorySegment connection, long error) {
-        if (QuicheNative.connIsClosed(connection) || QuicheNative.connIsDraining(connection)) return;
+        if (QuicheNative.connIsClosed(connection) || QuicheCalls.connIsDraining(connection)) return;
         synchronized (refixes$queueLock) {
             if (refixes$sendDead) return;
             refixes$sendDead = true;
@@ -299,8 +300,8 @@ public abstract class MixinQuicheChannel implements QuicheTransportWritable, Qui
         if (sent == QuicheNative.QuicheError.DONE.code()
                 && (refixes$sentData || networkChannel == NetworkChannel.Voice)
                 && !QuicheNative.connIsClosed(connection)
-                && !QuicheNative.connIsDraining(connection)) {
-            long capacity = QuicheNative.connStreamCapacity(connection, id);
+                && !QuicheCalls.connIsDraining(connection)) {
+            long capacity = QuicheCalls.connStreamCapacity(connection, id);
             if (capacity == QuicheNative.QuicheError.STREAM_STOPPED.code()
                     || capacity == QuicheNative.QuicheError.INVALID_STREAM_STATE.code()) {
                 refixes$stopSending(connection, capacity);
@@ -624,7 +625,8 @@ public abstract class MixinQuicheChannel implements QuicheTransportWritable, Qui
                 "writeAndFlush([Lcom/hypixel/hytale/protocol/ToClientPacket;)V"
             },
             at = @At("HEAD"),
-            cancellable = true)
+            cancellable = true,
+            require = 4)
     private void refixes$dropWriteAfterClose(CallbackInfo ci) {
         if (closed.get() || refixes$sendDead || refixes$queueBudget.overflowed()) ci.cancel();
     }
@@ -636,7 +638,8 @@ public abstract class MixinQuicheChannel implements QuicheTransportWritable, Qui
                 "write([Lcom/hypixel/hytale/protocol/ToClientPacket;)V",
                 "writeAndFlush([Lcom/hypixel/hytale/protocol/ToClientPacket;)V"
             },
-            at = @At("RETURN"))
+            at = @At("RETURN"),
+            require = 4)
     private void refixes$clearRacedWrite(CallbackInfo ci) {
         if (closed.get() || refixes$sendDead) refixes$clearQueue();
     }

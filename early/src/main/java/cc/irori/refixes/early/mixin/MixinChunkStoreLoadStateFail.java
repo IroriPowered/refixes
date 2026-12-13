@@ -1,6 +1,5 @@
 package cc.irori.refixes.early.mixin;
 
-import cc.irori.hyinit.api.IfHytale;
 import cc.irori.refixes.early.util.SectionLockHold;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
@@ -29,10 +28,6 @@ public abstract class MixinChunkStoreLoadStateFail {
     @Shadow
     CompletableFuture<Ref<ChunkStore>> future;
 
-    @IfHytale("<0.8.0-pre.1")
-    @Shadow
-    boolean cleanupAttached;
-
     @Shadow
     Throwable throwable;
 
@@ -42,25 +37,11 @@ public abstract class MixinChunkStoreLoadStateFail {
     @Shadow
     int failedCounter;
 
-    @IfHytale("<0.8.0-pre.1")
-    @Inject(method = "fail(Ljava/lang/Throwable;)V", at = @At("HEAD"), cancellable = true)
-    private void refixes$failWithoutReentrantWriteLock(Throwable cause, CallbackInfo ci) {
-        if (refixes$failHeld(cause, ci)) this.cleanupAttached = false;
-    }
-
-    @IfHytale(">=0.8.0-pre.1 || >=0.9.0-0")
     @Inject(method = "fail(Ljava/lang/Throwable;)V", at = @At("HEAD"), cancellable = true)
     private void refixes$failWithoutReentrantLock(Throwable cause, CallbackInfo ci) {
         refixes$failHeld(cause, ci);
     }
 
-    @IfHytale("<0.8.0-pre.1")
-    @Inject(method = "checkAndResetBackoff()Z", at = @At("HEAD"))
-    private void refixes$clearFailedChainBeforeRetry(CallbackInfoReturnable<Boolean> cir) {
-        if (refixes$clearFailedChain()) this.cleanupAttached = false;
-    }
-
-    @IfHytale(">=0.8.0-pre.1 || >=0.9.0-0")
     @Inject(method = "checkAndResetBackoff()Z", at = @At("HEAD"))
     private void refixes$clearFailedBeforeRetry(CallbackInfoReturnable<Boolean> cir) {
         refixes$clearFailedChain();

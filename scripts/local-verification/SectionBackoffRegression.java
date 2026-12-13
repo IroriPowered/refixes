@@ -1,6 +1,7 @@
 package local.hyinit.verify;
 
 import com.hypixel.hytale.component.ComponentRegistry;
+import com.hypixel.hytale.component.Holder;
 import com.hypixel.hytale.component.EmptyResourceStorage;
 import com.hypixel.hytale.component.IResourceStorage;
 import com.hypixel.hytale.component.Store;
@@ -8,9 +9,12 @@ import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.WorldConfig;
 import com.hypixel.hytale.server.core.universe.world.storage.GetChunkFlags;
+import com.hypixel.hytale.server.core.universe.world.storage.IChunkLoader;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid;
 import com.hypixel.hytale.server.core.util.thread.TickingThread;
+import it.unimi.dsi.fastutil.longs.LongList;
+import it.unimi.dsi.fastutil.longs.LongLists;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -24,6 +28,8 @@ public final class SectionBackoffRegression {
     public static final int SECTION_Y = 1;
     public static final int SECTION_Z = 0;
     public static final long JOIN_MS = 2500L;
+    private static final int COLUMN_X = 3;
+    private static final int COLUMN_Z = 5;
 
     private SectionBackoffRegression() {}
 
@@ -90,6 +96,60 @@ public final class SectionBackoffRegression {
         }
         assertLockHandoff();
         System.out.println("[LocalVerify] ChunkStore section-backoff deadlock regression PASS");
+    }
+
+    public static void assertColumnPatched(World world) throws Exception {
+        ChunkStore chunkStore = new ChunkStore(world);
+        Store<ChunkStore> store = newStore(chunkStore);
+        setDeclared(ChunkGrid.class, chunkStore, "store", store);
+        IChunkLoader failing = new IChunkLoader() {
+            @Override
+            public CompletableFuture<Holder<ChunkStore>> loadHolder(int x, int z) {
+                return CompletableFuture.failedFuture(new RuntimeException("repro-column-load-failure"));
+            }
+
+            @Override
+            public LongList getIndexes() {
+                return LongLists.EMPTY_LIST;
+            }
+
+            @Override
+            public void close() {}
+        };
+        setDeclared(ChunkGrid.class, chunkStore, "loader", failing);
+        long index = ChunkUtil.indexChunk(COLUMN_X, COLUMN_Z);
+        AtomicReference<CompletableFuture<?>> returned = new AtomicReference<>();
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                returned.set(chunkStore.getChunkReferenceAsync(index, GetChunkFlags.NO_GENERATE));
+            } catch (Throwable error) {
+                thrown.set(error);
+            }
+        }, "local-verify-column-backoff");
+        worker.setDaemon(true);
+        worker.start();
+        worker.join(JOIN_MS);
+        if (worker.isAlive()) {
+            StringBuilder stack = new StringBuilder();
+            for (StackTraceElement frame : worker.getStackTrace()) stack.append('\n').append(frame);
+            throw new AssertionError("ChunkStore column load failure still deadlocks:" + stack);
+        }
+        if (thrown.get() != null) {
+            throw new AssertionError("Column request threw instead of completing a failed future", thrown.get());
+        }
+        CompletableFuture<?> future = returned.get();
+        if (future == null || !future.isCompletedExceptionally()) {
+            throw new AssertionError("A failed column load must yield a failed future: " + future);
+        }
+        Object state = fieldValue(ChunkGrid.class, chunkStore, "chunks").getClass()
+                .getMethod("get", long.class)
+                .invoke(fieldValue(ChunkGrid.class, chunkStore, "chunks"), Long.valueOf(index));
+        Class<?> loadState = Class.forName("com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid$LoadState");
+        if (state == null || fieldValue(loadState, state, "throwable") == null) {
+            throw new AssertionError("The column failure was not recorded for the backoff");
+        }
+        System.out.println("[LocalVerify] ChunkStore column load failure deadlock regression PASS");
     }
 
     static void assertRetryAfterBackoff(
@@ -216,9 +276,10 @@ public final class SectionBackoffRegression {
         Object chunks = fieldValue(ChunkGrid.class, chunkStore, "chunks");
         Class<?> columnStateClass = Class.forName(
                 "com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid$ChunkLoadState");
-        Constructor<?> ctor = columnStateClass.getDeclaredConstructor();
+        long index = ChunkUtil.indexChunk(chunkX, chunkZ);
+        Constructor<?> ctor = columnStateClass.getDeclaredConstructors()[0];
         ctor.setAccessible(true);
-        Object columnState = ctor.newInstance();
+        Object columnState = ctor.getParameterCount() == 0 ? ctor.newInstance() : ctor.newInstance(index);
 
         Class<?> loadStateClass = Class.forName(
                 "com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid$LoadState");
@@ -227,7 +288,7 @@ public final class SectionBackoffRegression {
         setDeclared(loadStateClass, columnState, "failedCounter", Integer.valueOf(10_000));
 
         Method put = chunks.getClass().getMethod("put", long.class, Object.class);
-        put.invoke(chunks, Long.valueOf(ChunkUtil.indexChunk(chunkX, chunkZ)), columnState);
+        put.invoke(chunks, Long.valueOf(index), columnState);
     }
 
     @SuppressWarnings("unchecked")

@@ -22,7 +22,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(PluginManager.class)
 public abstract class MixinPluginManagerLoaderCache {
@@ -65,12 +64,13 @@ public abstract class MixinPluginManagerLoaderCache {
         return original.call(manager, file);
     }
 
-    @Redirect(
+    @WrapOperation(
             method = "loadManifest",
             at = @At(value = "INVOKE", target = "Ljava/net/URL;openStream()Ljava/io/InputStream;"),
             require = 1,
             allow = 1)
-    private static InputStream refixes$readManifestUncached(URL manifest) throws IOException {
+    private static InputStream refixes$readManifestUncached(URL manifest, Operation<InputStream> original)
+            throws IOException {
         URLConnection connection = manifest.openConnection();
         connection.setUseCaches(false);
         return connection.getInputStream();

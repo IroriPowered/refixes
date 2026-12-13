@@ -1,7 +1,5 @@
 package cc.irori.refixes.early.mixin;
 
-import cc.irori.hyinit.api.IfHytale;
-import cc.irori.refixes.early.EarlyOptions;
 import cc.irori.refixes.early.duck.IndexedWorldOwner;
 import cc.irori.refixes.early.util.IndexedWorldStorage;
 import cc.irori.refixes.early.util.Logs;
@@ -36,14 +34,6 @@ public abstract class MixinWorldTransferCleanup extends TickingThread implements
         return refixes$indexedStorage;
     }
 
-    @IfHytale("<0.8.0-pre.1")
-    @WrapMethod(method = "stopIndividualWorld(Ljava/util/Map;)V")
-    private void refixes$stopIndexedStorage(Map<UUID, PlayerRef> players, Operation<Void> original) {
-        refixes$indexedStorage.stopping(getThread());
-        original.call(players);
-    }
-
-    @IfHytale(">=0.8.0-pre.1 || >=0.9.0-0")
     @WrapMethod(method = "stopIndividualWorldAsync(Ljava/util/Map;)Ljava/util/concurrent/CompletableFuture;")
     private CompletableFuture<Void> refixes$stopIndexedStorageAsync(
             Map<UUID, PlayerRef> players, Operation<CompletableFuture<Void>> original) {
@@ -65,8 +55,7 @@ public abstract class MixinWorldTransferCleanup extends TickingThread implements
     private void refixes$deleteAfterIndexedStorage(Operation<Void> original) {
         refixes$indexedStorage.stopping(getThread());
         World world = (World) (Object) this;
-        if (!EarlyOptions.isMixinEnabled("MixinWorldRetirement")
-                && world.getWorldConfig().isDeleteOnRemove()
+        if (world.getWorldConfig().isDeleteOnRemove()
                 && RetiredWorlds.runWhenIdle(world.getSavePath(), world, () -> {
                     try {
                         deleteWorldFromDisk();

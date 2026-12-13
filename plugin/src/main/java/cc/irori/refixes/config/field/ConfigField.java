@@ -11,6 +11,7 @@ public interface ConfigField<T> {
     ConfigField<Float> FLOAT = new SimpleConfigField<>(Codec.FLOAT);
     ConfigField<String> STRING = new SimpleConfigField<>(Codec.STRING);
     ConfigField<String[]> STRING_ARRAY = new SimpleConfigField<>(Codec.STRING_ARRAY);
+    ConfigField<int[]> INT_ARRAY = new SimpleConfigField<>(Codec.INT_ARRAY);
 
     T valueForRead(T value);
 

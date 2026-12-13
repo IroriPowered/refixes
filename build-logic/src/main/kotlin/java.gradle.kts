@@ -34,12 +34,11 @@ fun hytaleServer(property: String, library: String): Any {
     return if (localJar.isNotEmpty()) files(localJar) else libs.findLibrary(library).get()
 }
 
-val hytale07 = hytaleServer("hytaleServerJar", "hytale")
-extra["hytale07"] = hytale07
-extra["hytale08"] = hytaleServer("hytaleServerJar08", "hytale-pre")
+val hytale = hytaleServer("hytaleServerJar", "hytale")
+extra["hytalePre"] = hytaleServer("hytaleServerJarPre", "hytale-pre")
 
 dependencies {
-    compileOnly(hytale07)
+    compileOnly(hytale)
 }
 
 tasks {
