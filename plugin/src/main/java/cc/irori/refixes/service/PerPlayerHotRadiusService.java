@@ -97,16 +97,16 @@ public class PerPlayerHotRadiusService {
             task.cancel();
         }
         registered = true;
-        if (PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.MEMORY_GUARD_ENABLED)
-                && Early.hasMixins("MixinServerViewRadius")) {
+        if (PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.MEMORY_GUARD_ENABLED)) {
+            if (!Early.hasMixins("MixinServerViewRadius")) {
+                LOGGER.atInfo().log(
+                        "Memory view-radius guard runs in value-check mode because its Hyinit patch is not loaded");
+            }
             try {
                 initMemoryGuard();
             } catch (Exception e) {
                 LOGGER.atWarning().withCause(e).log("Failed to initialize memory view-radius guard");
             }
-        } else if (PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.MEMORY_GUARD_ENABLED)) {
-            LOGGER.atWarning().log(
-                    "Memory view-radius guard is inactive without Mixins.Compatibility.ServerViewRadius");
         }
 
         int interval =

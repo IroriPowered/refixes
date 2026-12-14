@@ -99,11 +99,10 @@ public abstract class MixinWorldOwnershipV08 {
                 init = refixes$init;
             }
         }
-        if (init == null) {
-            refixes$releaseGenerators();
-            return CompletableFuture.completedFuture(null);
-        }
-        return init.handle((ignored, error) -> null).thenRun(this::refixes$releaseGenerators);
+        // stopAfter holds stopLock here, and shutting down the world map waits for its thread, so release outside it.
+        CompletableFuture<?> initDone =
+                init == null ? CompletableFuture.completedFuture(null) : init.handle((ignored, error) -> null);
+        return initDone.thenRunAsync(this::refixes$releaseGenerators);
     }
 
     @Unique

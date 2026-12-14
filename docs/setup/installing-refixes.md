@@ -21,8 +21,9 @@ A Refixes JAR in `mods` without Hyinit runs only these runtime features:
 - `Runtime.Correctness.CraftingManager`, `Runtime.Tuning.EntityDespawnTimer`, the watchdog, `Runtime.Features.ChunkLoader` and Flight Recorder events.
 - `Runtime.Compatibility.ExistingSharedInstances`, which keeps only the folders of removed shared worlds while `ResetOnEmpty` is off.
 - `Runtime.Recovery.UnknownBlockCleaner` and `Runtime.Compatibility.TickThrottledCleanup`, only on a Hytale version this JAR was built for.
+- `PerPlayerHotRadius`, `IdlePlayerHandler` and `IdleWorldPause`, which notice changes by other sources by value only. See [Configuration](../reference/configuration.md#per-player-hot-radius).
 
-`Refixes.json`, the `Early` settings, `PerPlayerHotRadius`, `IdlePlayerHandler`, `AiTickThrottler`, `IdleWorldPause` and shared instance storage stay off. Each enabled service and shared instance storage logs a warning.
+`Refixes.json`, the `Early` settings, `AiTickThrottler` and shared instance storage stay off. Each enabled service and shared instance storage logs a warning.
 
 ## Compatibility
 

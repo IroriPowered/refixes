@@ -7,7 +7,9 @@ import cc.irori.refixes.util.Early;
 import cc.irori.refixes.util.ServiceLoop;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -15,6 +17,10 @@ import java.util.Set;
 public class IdleWorldPauseService {
 
     private volatile Object owner;
+    private final boolean mixinOwner = Early.hasMixins("MixinWorldPauseOwner");
+    // Without MixinWorldPauseOwner: worlds this service paused, by World identity, with the generation that paused
+    // them.
+    private final Map<World, Object> claims = Collections.synchronizedMap(new IdentityHashMap<>());
     private volatile ChunkLoaderService chunkLoaderService;
     private ServiceLoop task;
     private AutoCloseable pausedGauge;
@@ -37,7 +43,11 @@ public class IdleWorldPauseService {
             task.cancel();
             task = null;
         }
-        if (Early.isEnabled()) Owned.restore(generation);
+        if (mixinOwner) {
+            if (Early.isEnabled()) Owned.restore(generation);
+        } else {
+            restoreClaims(generation);
+        }
         if (pausedGauge != null) {
             try {
                 pausedGauge.close();
@@ -56,14 +66,18 @@ public class IdleWorldPauseService {
         }
         Map<String, World> worldsByName = Universe.get().getWorlds();
         Object generation = owner;
-        if (!Early.hasMixins("MixinWorldPauseOwner")) return;
+        if (!mixinOwner) {
+            synchronized (claims) {
+                claims.keySet().removeIf(world -> worldsByName.get(world.getName()) != world || !world.isPaused());
+            }
+        }
         ChunkLoaderService chunkLoaders = chunkLoaderService;
         for (World world : worldsByName.values()) {
             if (excluded.contains(world.getName().toLowerCase(Locale.ROOT))) {
                 continue;
             }
             if (chunkLoaders != null && chunkLoaders.hasKeptChunks(world.getName())) {
-                if (generation != null) Owned.resume(world, generation, task);
+                if (generation != null) resume(world, generation);
                 continue;
             }
             if (world.isStarted() && world.getPlayerCount() == 0 && !world.isPaused()) {
@@ -73,7 +87,7 @@ public class IdleWorldPauseService {
                                 && generation == owner
                                 && world.getPlayerCount() == 0
                                 && !world.isPaused()) {
-                            Owned.pause(world, generation);
+                            pause(world, generation);
                             RefixesEvents.action("IdleWorldPause", "paused world '" + world.getName() + "'");
                         }
                     }));
@@ -81,6 +95,62 @@ public class IdleWorldPauseService {
                 }
             }
         }
+    }
+
+    private void pause(World world, Object generation) {
+        if (mixinOwner) {
+            Owned.pause(world, generation);
+            return;
+        }
+        world.setPaused(true);
+        claims.put(world, generation);
+    }
+
+    private void resume(World world, Object generation) {
+        if (mixinOwner) {
+            Owned.resume(world, generation, task);
+            return;
+        }
+        if (!claims.containsKey(world)) return;
+        try {
+            world.execute(ServiceLoop.guard(task, () -> {
+                if (isPausedBy(world, generation)) {
+                    claims.remove(world);
+                    world.setPaused(false);
+                }
+            }));
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void restoreClaims(Object generation) {
+        World[] claimed;
+        synchronized (claims) {
+            claimed = claims.keySet().toArray(World[]::new);
+        }
+        for (World world : claimed) {
+            try {
+                world.execute(() -> {
+                    if (isPausedBy(world, generation)) world.setPaused(false);
+                    claims.remove(world, generation);
+                });
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    /**
+     * Value check for the fallback: the world counts as paused by this generation while it is still paused. Once
+     * anyone unpauses it, the claim is dropped, so a later foreign pause is never undone.
+     */
+    private boolean isPausedBy(World world, Object generation) {
+        Object claim = claims.get(world);
+        if (claim == null) return false;
+        if (!world.isPaused()) {
+            claims.remove(world, claim);
+            return false;
+        }
+        return generation != null && claim == generation;
     }
 
     private static final class Owned {

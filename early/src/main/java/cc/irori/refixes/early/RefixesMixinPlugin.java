@@ -312,7 +312,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                             "MixinChunkGridSectionSaveOwnerV08",
                             "MixinFloodLightSaveOwnerV08"),
                     "only marks block sections dirty when their blocks change"),
-            toggle("Correctness", "TransferCombatClock", true, "MixinTransferCombatClock"),
+            toggle("Correctness", "TransferCombatClock", true, "MixinTransferCombatClock", "MixinPlayerRefCombatClock"),
             toggle(
                     "Correctness",
                     "ParallelTaskLifecycle",
@@ -340,7 +340,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             toggle("Correctness", "FluidSectionSerializeLock", true, "MixinFluidSectionSerializeLock"),
             toggle("Correctness", "DespawnSystem", true, "MixinDespawnSystem"),
             toggle("Correctness", "CommandBuffer", true, "MixinCommandBuffer"),
-            toggle("Correctness", "EntityViewer", true, "MixinEntityViewer"),
+            toggle("Correctness", "EntityViewer", true, "MixinCombatTextVisibility"),
             toggle("Correctness", "EffectConditionClock", true, "MixinLivingEntityEffectSystem"),
             toggle("Correctness", "AssetInheritance", true, "MixinAssetStoreInheritance"),
             toggle("Correctness", "NPCKillsEntitySystem", true, "MixinNPCKillsEntitySystem"),

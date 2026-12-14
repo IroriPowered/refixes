@@ -136,9 +136,11 @@ With `StepWithoutPlayers` off, NPCs in empty worlds freeze immediately regardles
 
 ### Per Player Hot Radius
 
-`Runtime.Tuning.PerPlayerHotRadius` requires `Mixins.Compatibility.PlayerRadius`. Falling TPS shrinks the ticking radius from `MaxRadius` toward `MinRadius`. Distant blocks and NPCs stop ticking until TPS recovers.
+Falling TPS shrinks the ticking radius from `MaxRadius` toward `MinRadius`. Distant blocks and NPCs stop ticking until TPS recovers. A hot radius set by another plugin becomes the new upper limit.
 
-The memory guard also requires `Mixins.Compatibility.ServerViewRadius`. At every startup, `mods/IroriPowered_Refixes/viewradius-restore` restores `MaxViewRadius` and is deleted.
+With `MemoryGuardEnabled`, memory pressure lowers `MaxViewRadius` and lifts it back after recovery. A value set by `/maxviewradius` or another plugin becomes the new baseline. At every startup, `mods/IroriPowered_Refixes/viewradius-restore` restores `MaxViewRadius` and is deleted.
+
+Both work without Hyinit. With `Mixins.Compatibility.PlayerRadius` and `Mixins.Compatibility.ServerViewRadius`, Refixes sees every write by another source. Without them, it compares the current value with the value it last set. A write that sets that same value goes unnoticed, so Refixes may change it later.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -156,7 +158,9 @@ The memory guard also requires `Mixins.Compatibility.ServerViewRadius`. At every
 
 ### Idle Player Handler
 
-`Runtime.Tuning.IdlePlayerHandler` requires `Mixins.Compatibility.PlayerRadius`. Walking or turning the camera resets the timer.
+Walking or turning the camera resets the timer. On wake, Refixes restores only the radii nobody else changed while the player was idle. A view radius set by `/player viewradius set` or the client stays.
+
+It works without Hyinit. With `Mixins.Compatibility.PlayerRadius`, Refixes sees every write by another source. Without it, Refixes compares the current value with the idle value it set. A write that sets that same value goes unnoticed, so Refixes restores over it on wake.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -173,7 +177,9 @@ The memory guard also requires `Mixins.Compatibility.ServerViewRadius`. At every
 
 ### Idle World Pause
 
-`Runtime.Tuning.IdleWorldPause` requires `Mixins.Compatibility.IdleWorldPause`. Worlds with loaders stay active when `Runtime.Features.ChunkLoader.Enabled` is `true`. Stopping this service undoes only its own pauses.
+Worlds with loaders stay active when `Runtime.Features.ChunkLoader.Enabled` is `true`. Stopping this service undoes only its own pauses.
+
+It works without Hyinit. Without `Mixins.Compatibility.IdleWorldPause`, Refixes remembers which worlds it paused. If another plugin pauses a world that Refixes already paused, a new chunk loader in that world or stopping this service unpauses it.
 
 | Key | Default | Description |
 |-----|---------|-------------|

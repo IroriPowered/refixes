@@ -27,7 +27,7 @@ Hytale 0.9 includes the fixes marked **0.8 only**. The optional fixes in this se
 | `WindowManager` | `true` | Unregisters windows that fail to open. |
 | `ConfigLoad` | `true` | Orders config saves and fixes reloads. |
 | `PluginPreload` | `true` | Unloads plugins after a live config load failure so you can retry. |
-| `PluginLoaderCache` | `true` | Rereads a plugin JAR after a failed or skipped load. |
+| `PluginLoaderCache` | `true` | Rereads a plugin JAR after a load that failed once the plugin was created. |
 | `PluginManifestErrors` | `true` | **0.8 only:** Warns and skips plugins or packs in `mods` with invalid `manifest.json` or missing `Group`. |
 | `PacketStringSize` | `true` | **0.8 only:** Prevents packet corruption and disconnects from broken characters in chat or names. |
 | `SectionPacketViewers` | `true` | **0.8 only:** Sends particles, block animation speeds and music emitters only to players with the section loaded. |
@@ -36,17 +36,17 @@ Hytale 0.9 includes the fixes marked **0.8 only**. The optional fixes in this se
 | `ChunkSaveQueueOrder` | `true` | Saves changed columns in order so none wait beyond one pass. |
 | `ChunkSaveConcurrency` | `true` | Allows up to 64 simultaneous chunk, section and entity saves. |
 | `BlockChangeSaving` | `true` | Saves random tick and multi-block changes such as spreading grass, at higher allocation cost for busy sections. |
-| `TransferCombatClock` | `true` | Adjusts combat and damage timers to the destination world's clock. |
+| `TransferCombatClock` | `true` | Adjusts combat and damage timers of players and other entities to the destination world's clock. |
 | `ParallelTaskLifecycle` | `true` | Waits for parallel tasks to finish and reports failures. |
 | `ChunkStoreSectionBackoffDeadlock` | `true` | Prevents load deadlocks for columns and sections on 0.8, only columns on 0.9. |
 | `FluidSectionSerializeLock` | `true` | **0.8 only:** Prevents failed or corrupt saves during fluid changes. |
 | `ReadOnlyChunkUnload` | `true` | **0.8 only:** Unloads changed chunks away from players when `IsSavingChunks` is `false`, discarding edits. |
 | `DespawnSystem` | `true` | Avoids an error for entities without despawn data. |
 | `CommandBuffer` | `true` | Skips invalid or cross-world removals and warns once per missing component type. |
-| `EntityViewer` | `true` | Skips updates for entities the viewer cannot see. |
+| `EntityViewer` | `true` | Skips combat text for entities the attacker cannot see. |
 | `EffectConditionClock` | `true` | Checks effect conditions against world time. |
 | `AssetInheritance` | `true` | Loads contained assets in dependency order. |
-| `NPCKillsEntitySystem` | `true` | Ignores invalid NPC killers and those in other worlds. |
+| `NPCKillsEntitySystem` | `true` | Ignores invalid NPC killers. |
 | `PortalDeviceSummonPage` | `true` | Prevents duplicate shared return portals and handles missing spawns. |
 | `RemovalSystem` | `true` | Delays shared world removal at startup and respects portal lifetimes. |
 | `StateSupport` | `true` | Drops invalid players from NPC interactions. |
@@ -67,7 +67,7 @@ Hytale 0.9 includes the fixes marked **0.8 only**. The optional fixes in this se
 - `OutgoingQueueLimits` disconnects Quiche clients that stop reading the main, chunk or world map stream.
 - `ChunkSectionFences` can delay updates during a backlog.
 - `StorageOrdering` adds a second save pass when a world stops. With `DeleteOnRemove`, recreating a world with that name waits up to 30 seconds for the deletion.
-- `ChunkSaveConcurrency` prevents memory exhaustion during exploration. Lighting, block tick and random tick changes such as spreading grass can wait up to five seconds after the last save started, so a crash can lose them. Slow disks can increase memory use during saves. With the switch off, [raise the save limit](/mod/refixes/configuration#hytale-settings-without-a-patch) if unsaved sections pile up.
+- `ChunkSaveConcurrency` prevents memory exhaustion during exploration. Lighting, block tick and random tick changes such as spreading grass can wait up to five seconds after the last save started, so a crash can lose them. With `BlockChangeSaving` off, nothing waits. Slow disks can increase memory use during saves. With the switch off, [raise the save limit](/mod/refixes/configuration#hytale-settings-without-a-patch) if unsaved sections pile up.
 - `ReadOnlyChunkUnload` sections return as generated even when the column stays loaded.
 
 ## Optimizations
@@ -184,14 +184,14 @@ The update service requires OAuth credentials even when the session check passes
 
 ### Runtime support hooks
 
-These switches support `config.json` features without enabling them. A feature without its switch stays off and logs a warning.
+These switches support `config.json` features without enabling them. Without its switch, `Runtime.Tuning.AiTickThrottler` stays off and logs a warning. The other features still run, as each row describes.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `PlayerRadius` | `true` | Needed by `Runtime.Tuning.PerPlayerHotRadius` and `Runtime.Tuning.IdlePlayerHandler`. |
-| `ServerViewRadius` | `true` | Needed by `Runtime.Tuning.PerPlayerHotRadius.MemoryGuardEnabled`. |
+| `PlayerRadius` | `true` | Lets `Runtime.Tuning.PerPlayerHotRadius` and `Runtime.Tuning.IdlePlayerHandler` notice every radius change by another source. Without it, a change to the value Refixes set goes unnoticed. |
+| `ServerViewRadius` | `true` | Lets `Runtime.Tuning.PerPlayerHotRadius.MemoryGuardEnabled` notice every `MaxViewRadius` change by another source. Without it, a change to the value Refixes set goes unnoticed. |
 | `AiTickThrottler` | `true` | Required by `Runtime.Tuning.AiTickThrottler.Enabled` to keep freezes out of saves. |
-| `IdleWorldPause` | `true` | Needed by `Runtime.Tuning.IdleWorldPause.Enabled`. |
+| `IdleWorldPause` | `true` | Lets `Runtime.Tuning.IdleWorldPause.Enabled` tell its own pauses from those of other plugins. Without it, a pause by another plugin on a world Refixes already paused is undone by a new chunk loader or when the service stops. |
 | `UnknownBlockCleaner` | `true` | Speeds up `Runtime.Recovery.UnknownBlockCleaner` scans for `ScanContainers` and `ScanFluids`, which also run without it. |
 
 ## Diagnostics

@@ -1,5 +1,6 @@
 package cc.irori.refixes.early.mixin;
 
+import cc.irori.refixes.early.util.CombatClock;
 import com.hypixel.hytale.component.Holder;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.server.core.entity.damage.DamageDataComponent;
@@ -10,7 +11,6 @@ import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
-import java.time.Duration;
 import java.time.Instant;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -42,21 +42,9 @@ public class MixinTransferCombatClock {
                         .getStore()
                         .getResource(TimeResource.getResourceType())
                         .getNow();
-                Duration shift = Duration.between(sourceNow, targetNow);
-                if (!shift.isZero()) {
-                    data.setLastCombatAction(refixes$shift(data.getLastCombatAction(), shift));
-                    data.setLastDamageTime(refixes$shift(data.getLastDamageTime(), shift));
-                    Instant charge = data.getLastChargeTime();
-                    if (charge != null) {
-                        data.setLastChargeTime(refixes$shift(charge, shift));
-                    }
-                }
+                CombatClock.rebase(data, sourceNow, targetNow);
             }
             arrival.run();
         });
-    }
-
-    private static Instant refixes$shift(Instant value, Duration shift) {
-        return value.equals(Instant.MIN) ? value : value.plus(shift);
     }
 }

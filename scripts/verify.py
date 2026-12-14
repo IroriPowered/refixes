@@ -29,6 +29,10 @@ SERVICE_TESTS = ("ChunkLoaderRegression", "CoalescingPersistenceRegression")
 SERVICE_SOURCES = ("main/java/cc/irori/refixes/service/ChunkLoaderService",
                    "main/java/cc/irori/refixes/service/CoalescingPersistence",
                    "main/java/cc/irori/refixes/service/OwnedKeepLoaded")
+RADIUS_SOURCES = ("main/java/cc/irori/refixes/service/IdlePlayerService",
+                  "main/java/cc/irori/refixes/service/PerPlayerHotRadiusService",
+                  "main/java/cc/irori/refixes/service/IdleWorldPauseService",
+                  "main/java/cc/irori/refixes/util/PlayerRadiusRevisions")
 SHARED_POLICY_TESTS = (
     ("WrapperRegression", "wrappers"), ("WrapperRegression", "capability"),
     ("PolicyMixinConfigRegression",), ("VersionTableRegression",),
@@ -548,6 +552,16 @@ def regressions(ctx):
     shared = [":".join((main_class(FIXTURES / (name + ".java")), *test_args)) for name, *test_args in SHARED_POLICY_TESTS]
     tests = [(service, name) for name in SERVICE_TESTS] + [(policy, *test) for test in POLICY_TESTS] + [
         (policy, "RegressionRunner", *shared)]
+    for mode in ("plain", "mixins"):
+        classes = ctx.out / ("radius-classes-" + mode)
+        stubs = {path.relative_to(FIXTURES / "radius-stubs"): path for path in (FIXTURES / "radius-stubs").rglob("*.java")}
+        if mode == "mixins":
+            stubs.update({path.relative_to(FIXTURES / "radius-stubs-mixin"): path
+                          for path in (FIXTURES / "radius-stubs-mixin").rglob("*.java")})
+        javac(ctx, "compile-radius-" + mode, ctx.jars, classes,
+              [*sorted(stubs.values()), *(plugin / (name + ".java") for name in RADIUS_SOURCES),
+               *fixtures(("RadiusOwnershipRegression", "RegressionRunner"))])
+        tests.append((classes, "RadiusOwnershipRegression", mode))
     as_built = server_as_built(ctx)
     runner = main_class(FIXTURES / "RegressionRunner.java")
     for classes, name, *test_args in tests:

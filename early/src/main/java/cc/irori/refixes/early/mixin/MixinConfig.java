@@ -26,6 +26,10 @@ public abstract class MixinConfig<T> implements PluginConfigWrites.Access {
     @Unique
     private final Object refixes$loadLock = new Object();
 
+    // Mirrors loadingConfig for the lock-free get(). Written under refixes$loadLock, after config on success.
+    @Unique
+    private volatile CompletableFuture<T> refixes$pending;
+
     @Unique
     private boolean refixes$loadFailed;
 
@@ -44,9 +48,13 @@ public abstract class MixinConfig<T> implements PluginConfigWrites.Access {
         synchronized (refixes$loadLock) {
             if (refixes$loadFailed) {
                 loadingConfig = null;
+                refixes$pending = null;
                 refixes$loadFailed = false;
             }
-            return original.call();
+            CompletableFuture<T> result = original.call();
+            // Also publishes a config set without a pending load, such as the default for a missing file.
+            refixes$pending = loadingConfig;
+            return result;
         }
     }
 
@@ -62,12 +70,17 @@ public abstract class MixinConfig<T> implements PluginConfigWrites.Access {
     private CompletableFuture<T> refixes$publishLoad(Supplier<T> supplier, Operation<CompletableFuture<T>> original) {
         CompletableFuture<T> pending = new CompletableFuture<>();
         loadingConfig = pending;
+        refixes$pending = pending;
         try {
             original.call(supplier).whenComplete((value, failure) -> {
                 synchronized (refixes$loadLock) {
                     if (loadingConfig == pending) {
-                        if (failure == null) loadingConfig = null;
-                        else refixes$loadFailed = true;
+                        if (failure == null) {
+                            loadingConfig = null;
+                            refixes$pending = null;
+                        } else {
+                            refixes$loadFailed = true;
+                        }
                     }
                 }
                 if (failure == null) pending.complete(value);
@@ -75,6 +88,7 @@ public abstract class MixinConfig<T> implements PluginConfigWrites.Access {
             });
         } catch (Throwable failure) {
             loadingConfig = null;
+            refixes$pending = null;
             throw failure;
         }
         return pending;
@@ -95,10 +109,11 @@ public abstract class MixinConfig<T> implements PluginConfigWrites.Access {
     @WrapMethod(method = "get", require = 1)
     private T refixes$getPublishedConfig(Operation<T> original) {
         while (true) {
-            CompletableFuture<T> pending;
-            synchronized (refixes$loadLock) {
-                pending = loadingConfig;
-                if (pending == null) return original.call();
+            CompletableFuture<T> pending = refixes$pending;
+            if (pending == null) {
+                T value = config;
+                if (value == null) throw new IllegalStateException("Config is not loaded");
+                return value;
             }
             pending.join();
         }

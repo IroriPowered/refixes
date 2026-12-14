@@ -314,7 +314,7 @@ public class Refixes extends JavaPlugin {
         }
 
         // Services
-        applyFix(
+        applyFixWithFallback(
                 "Per-player hot radius",
                 tuning.getValue(TuningConfig.PER_PLAYER_RADIUS_CONFIG).getValue(PerPlayerHotRadiusConfig.ENABLED),
                 () -> perPlayerHotRadiusService = new PerPlayerHotRadiusService(),
@@ -326,7 +326,7 @@ public class Refixes extends JavaPlugin {
                     watchdogService = new WatchdogService();
                     watchdogService.registerEvents(this);
                 });
-        applyFix(
+        applyFixWithFallback(
                 "Idle player handler",
                 tuning.getValue(TuningConfig.IDLE_PLAYER_HANDLER_CONFIG).getValue(IdlePlayerHandlerConfig.ENABLED),
                 () -> idlePlayerService = new IdlePlayerService(),
@@ -343,7 +343,7 @@ public class Refixes extends JavaPlugin {
                 "MixinThrottleFreezeSave",
                 "MixinFrozenOwnership",
                 "MixinMotionControllerAccess");
-        applyFix(
+        applyFixWithFallback(
                 "Idle world pause",
                 tuning.getValue(TuningConfig.IDLE_WORLD_PAUSE_CONFIG).getValue(IdleWorldPauseConfig.ENABLED),
                 () -> idleWorldPauseService = new IdleWorldPauseService(),
@@ -443,6 +443,14 @@ public class Refixes extends JavaPlugin {
                     running == null ? "unknown" : running,
                     ExactVersion.overridable() ? " OtherServerVersions set to AllPatches turns it on." : "");
             apply = false;
+        }
+        applyFix(name, apply, fix);
+    }
+
+    /** For features that fall back to value checks when their ownership Mixins are missing. */
+    private void applyFixWithFallback(String name, boolean apply, Runnable fix, String... mixins) {
+        if (apply && !Early.hasMixins(mixins)) {
+            LOGGER.atInfo().log("%s runs in value-check mode because its Hyinit patches are not loaded", name);
         }
         applyFix(name, apply, fix);
     }
