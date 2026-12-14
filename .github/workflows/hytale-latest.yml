@@ -10,3 +10,53 @@ permissions:
 jobs:
   verify:
     uses: ./.github/workflows/build.yml
+
+  released:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - channel: release
+            java: "25"
+          - channel: pre-release
+            java: "27"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Resolve the newest Hytale ${{ matrix.channel }}
+        run: |
+          base="https://maven.hytale.com/${{ matrix.channel }}/com/hypixel/hytale/Server"
+          version=$(curl -fsSL "$base/maven-metadata.xml" | sed -n 's:.*<latest>\(.*\)</latest>.*:\1:p')
+          [[ $version =~ ^[0-9][0-9A-Za-z._-]*$ ]]
+          echo "Hytale ${{ matrix.channel }}: $version" | tee -a "$GITHUB_STEP_SUMMARY"
+          curl -fsSL "$base/$version/Server-$version.jar" -o "$RUNNER_TEMP/server.jar"
+      - name: Fetch the latest Refixes release
+        run: |
+          mkdir -p "$RUNNER_TEMP/check/earlyplugins"
+          release=$(curl -fsSL https://api.github.com/repos/IroriPowered/refixes/releases/latest)
+          tag=$(jq -r .tag_name <<<"$release")
+          url=$(jq -r '.assets[] | select(.name | test("^refixes-.*\\.jar$")) | .browser_download_url' <<<"$release")
+          test -n "$url"
+          echo "Refixes $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+          curl -fsSL -o "$RUNNER_TEMP/check/earlyplugins/refixes.jar" "$url"
+      - name: Fetch the pinned Hyinit release
+        run: bash scripts/fetch-hyinit.sh "$RUNNER_TEMP/Hyinit.jar"
+      - name: Strict Hyinit check of the released JAR
+        working-directory: ${{ runner.temp }}/check
+        run: >-
+          "$JAVA_HOME/bin/java" -jar "$RUNNER_TEMP/Hyinit.jar" --check-mixins --strict
+          --report=report.json --server-jar "$RUNNER_TEMP/server.jar"
+      - name: Capture the check report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Released-${{ matrix.channel }}
+          path: ${{ runner.temp }}/check/report.json
+          if-no-files-found: ignore
