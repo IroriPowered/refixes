@@ -2,9 +2,9 @@
 
 Refixes is a Hytale server mod with bug fixes and optional optimizations. It continues the patches of Hyfixes and Hyzen Kernel.
 
-Each JAR targets the Hytale release and pre-release recorded in its manifest. See [Compatibility](https://wiki.hytalemodding.dev/mod/refixes/installing-refixes#compatibility) for other versions.
+Each JAR targets the Hytale release and pre-release recorded in its manifest. [Compatibility](https://wiki.hytalemodding.dev/mod/refixes/installing-refixes#compatibility) covers other versions.
 
-Refixes requires [Hyinit](https://github.com/IroriPowered/hyinit/releases/tag/0.6.0) 0.6.0 or newer.
+Early patches need [Hyinit](https://github.com/IroriPowered/hyinit/releases/tag/0.6.0) 0.6.0 or newer. [Without Hyinit](https://wiki.hytalemodding.dev/mod/refixes/installing-refixes#without-hyinit), a JAR in `mods` runs only the runtime features that need no early patches.
 
 [Documentation](https://wiki.hytalemodding.dev/mod/refixes) · [Releases](https://github.com/IroriPowered/refixes/releases) · [Downloads](https://www.curseforge.com/hytale/mods/refixes) · [Support Discord](https://discord.gg/y5kTgtQtgX)
 
@@ -14,10 +14,8 @@ Refixes requires [Hyinit](https://github.com/IroriPowered/hyinit/releases/tag/0.
 2. Put `refixes-X.X.X.jar` in the `earlyplugins` folder and start the server.
 3. Change settings in `mods/IroriPowered_Refixes/`.
 
-See the [installation guide](https://wiki.hytalemodding.dev/mod/refixes/installing-refixes) for details.
+The [installation guide](https://wiki.hytalemodding.dev/mod/refixes/installing-refixes) has the details.
 
 ## Building
 
-`bash scripts/fetch-hyinit.sh Hyinit.jar` fetches the verifier pinned in `gradle.properties` and checks its SHA-256. With JDKs 25 and 27 installed, `./gradlew singleJar -PhyinitJar=Hyinit.jar` builds `build/bundle/refixes-X.X.X.jar`. Gradle resolves the latest release and pre-release from Hytale Maven and records both in `META-INF/MANIFEST.MF` (`Hytale-Release` and `Hytale-Pre-Release`). To reproduce a build, pass `-PhytaleVersion=<release> -PhytalePreVersion=<pre-release>`. For local server JARs, use `-PhytaleServerJar=<path> -PhytaleServerJarPre=<path>` instead. Hyinit writes fingerprints for these exact server JARs. Building does not verify that the patches still behave correctly.
-
-[scripts/README.md](scripts/README.md) describes the porting worksheet and the live checks of `scripts/verify.py`.
+`bash scripts/fetch-hyinit.sh Hyinit.jar` fetches the pinned Hyinit and checks its SHA-256. With JDKs 25 and 27 installed, `./gradlew singleJar -PhyinitJar=Hyinit.jar` builds `build/bundle/refixes-X.X.X.jar` against the latest Hytale release and pre-release. To pin them, pass `-PhytaleVersion=<release> -PhytalePreVersion=<pre-release>`. For local server JARs, use `-PhytaleServerJar=<path> -PhytaleServerJarPre=<path>` instead. Building does not test the patches. [scripts/README.md](scripts/README.md) describes the porting worksheet and the checks of `scripts/verify.py`.

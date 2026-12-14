@@ -6,7 +6,7 @@ published: true
 
 Set switches under the `Mixins` paths below in `mods/IroriPowered_Refixes/Refixes.json`. [Restart after editing](/mod/refixes/installing-refixes#settings-files).
 
-[Other server versions](/mod/refixes/installing-refixes#other-server-versions) can skip patches, including [exact-version switches](/mod/refixes/installing-refixes#exact-version-switches). See [Startup warnings](/mod/refixes/troubleshooting#startup-warnings) for disabled dependencies and `Removed retired settings`.
+[Other server versions](/mod/refixes/installing-refixes#other-server-versions) can skip patches, including [exact-version switches](/mod/refixes/installing-refixes#exact-version-switches). [Startup warnings](/mod/refixes/troubleshooting#startup-warnings) explains skipped switches.
 
 ## Correctness
 
@@ -66,9 +66,9 @@ Hytale 0.9 includes the fixes marked **0.8 only**. The optional fixes in this se
 
 - `OutgoingQueueLimits` disconnects Quiche clients that stop reading the main, chunk or world map stream.
 - `ChunkSectionFences` can delay updates during a backlog.
-- `StorageOrdering` adds a second save pass when a world stops. With `DeleteOnRemove`, deletion waits for indexed storage to close, and creating or loading a world with that name waits up to 30 seconds for the deletion.
-- `ChunkSaveConcurrency` prevents memory exhaustion during exploration. Lighting updates, block tick state and random tick changes such as spreading grass can wait up to five seconds after the last save started, so a crash can lose those. Every other block change, including player edits, commands, plugin edits and multi-blocks that cross into another section, bypasses this wait. Shutdown also bypasses it. Slow disks can increase memory use during saves. With the switch off, [raise the save limit](/mod/refixes/configuration#hytale-settings-without-a-patch) if unsaved sections pile up.
-- `ReadOnlyChunkUnload` loses changes on unload just like a restart. Sections return as generated even when the column stays loaded.
+- `StorageOrdering` adds a second save pass when a world stops. With `DeleteOnRemove`, recreating a world with that name waits up to 30 seconds for the deletion.
+- `ChunkSaveConcurrency` prevents memory exhaustion during exploration. Lighting, block tick and random tick changes such as spreading grass can wait up to five seconds after the last save started, so a crash can lose them. Slow disks can increase memory use during saves. With the switch off, [raise the save limit](/mod/refixes/configuration#hytale-settings-without-a-patch) if unsaved sections pile up.
+- `ReadOnlyChunkUnload` sections return as generated even when the column stays loaded.
 
 ## Optimizations
 
@@ -100,7 +100,7 @@ Send rates apply at join. Rates set with `/chunk maxsendrate` persist across wor
 
 ## Measured effect
 
-Tests on Hytale 0.8.1 and 0.9.0-pre.1.1 compared Refixes defaults with no Refixes. Each setup ran 8 to 12 times with `scripts/bench`. Other activity on the host makes the figures approximate. Your results depend on players, terrain, NPCs and mods.
+Tests on Hytale 0.8.1 and 0.9.0-pre.1.1 compared Refixes defaults with no Refixes, 8 to 12 runs each. NPC tests used a flat world with one simulated player and repulsion on every NPC. Stock Hytale does not do this, so treat repulsion results as upper bounds. Flight tests moved one player at 13 blocks per second. Your results depend on players, terrain, NPCs and mods.
 
 | Change with Refixes | 250 NPCs, repulsion and saving | Flight, radius 12 |
 | --- | --- | --- |
@@ -113,9 +113,7 @@ Tests on Hytale 0.8.1 and 0.9.0-pre.1.1 compared Refixes defaults with no Refixe
 
 Flight lighting CPU and generated columns did not change.
 
-In separate 20-minute flights on both builds, memory after GC stayed flat with `ChunkSaveConcurrency`. Without it, memory reached 3.6 to 3.8 GB with tens of thousands of unsaved sections.
-
-With `ChunkSaveConcurrency` off, compared with defaults in the radius 12 flight, 8 runs each, 95% confidence:
+In 20-minute flights, memory after GC stayed flat with `ChunkSaveConcurrency`. Without it, memory reached 3.6 to 3.8 GB with tens of thousands of unsaved sections. In the radius 12 flight with the switch off, at 95% confidence:
 
 | Change with the switch off | 0.8.1 | 0.9.0-pre.1.1 |
 | --- | --- | --- |
@@ -125,32 +123,7 @@ With `ChunkSaveConcurrency` off, compared with defaults in the radius 12 flight,
 | Process CPU | -3.5% | -2.5% |
 | World thread allocation | -8.2% | -8.7% |
 
-**Test conditions**
-
-- NPCs: flat world, one simulated player, chunk saving off unless marked. Repulsion was added to every NPC. Stock Hytale does not do this, so treat repulsion results as upper bounds.
-- Flight: one player at 13 blocks per second over a RocksDB world.
-- Spawn file change: one world NPC spawn file, 20 worlds and 2,420 loaded chunks.
-
-**Historical tests** compared one switch on versus off, not the full mod. Both columns predate the builds above. Minus means lower and plus means higher. WT means world thread, proc means process, alloc means allocation and GC means garbage collection.
-
-| Switch | Scenario | Unsupported release | 0.8 pre-release |
-| --- | --- | --- | --- |
-| `RepulsionTicker` | 250 NPCs, repulsion | WT alloc -4.8%, proc alloc -4.8% | WT alloc -3.2%, proc alloc -2.4% |
-| `RepulsionNeighbors` | 250 NPCs, repulsion | WT CPU -4.5%, WT alloc -17.3%, proc alloc -15.2% | WT busy time -4.6%, WT CPU -4.4%, proc CPU -0.8%, WT alloc -16.1%, proc alloc -12.6% |
-| `CodecMetadata` | 250 NPCs, repulsion, saving | proc alloc -2.9% | proc CPU -1.1%, proc alloc -4.0% |
-| `CodecMetadata` | 250 NPCs, saving | WT alloc -2.4%, proc alloc -3.8% | proc alloc -6.8% |
-| `TickWait` | 250 NPCs, repulsion | WT CPU -41.2%, proc CPU -9.0% | WT CPU -43.1%, proc CPU -9.1% |
-| `TickWait` | 800 NPCs, repulsion | WT CPU -2.6% | WT CPU -4.5% |
-| `TickWait` | Flight, radius 12 | WT CPU -33.1%, proc CPU -7.3% | WT CPU -33.8%, proc CPU -10.3% |
-| `TickWait` | Flight, radius 24 | WT CPU -24.7% | WT CPU -27.6%, proc CPU -6.9% |
-| `SpawnManagerRecalc` | Spawn file change | Next 30 seconds: proc CPU -1.7%, WT CPU -26.4%, proc alloc -7.1% | Not reported |
-| `WorldMapExistingTerrain` | Flight, radius 12 | Columns/s halved, proc CPU -27.5%, WT CPU -6.1%, GC pause time -52.9%, GC count -63.9%, 701 map images instead of 1,793 | Columns/s halved, proc CPU -17.1%, WT CPU -7.0%, GC pause time -36.4%, GC count -37.5%, 701 map images instead of 1,793 |
-| `WorldMapExistingTerrain` | Flight, radius 24 | Columns/s -26.9%, proc CPU -19.3%, WT CPU -4.3%, WT alloc -8.4%, GC pause time -38.4%, GC count -35.1%, 2,155 map images instead of 3,209 | Columns/s -26.9%, proc CPU -8.1%, WT CPU -3.5%, GC pause time -31.8%, GC count -42.6%, 2,155 map images instead of 3,209 |
-| `ChunkStreaming` | Flight, radius 24 | WT CPU -60.6%, proc CPU -31.7%, lighting CPU -86.5%, WT alloc -52.8% | Not reported |
-
-`TickWait` saved CPU only with players present. Ticks took about 0.3 ms longer and world busy time rose 5.9% to 8.0%. On the 0.8 pre-release, lighting CPU rose 5.9% at radius 24. With `WorldMapExistingTerrain`, lighting CPU rose 47.3% at radius 12 and 73.0% at radius 24 on that build.
-
-Use [`/patchcounters`](#diagnostics) to check activity on your server.
+In single-switch tests on an earlier Hytale build, `TickWait` saved CPU only with players present. Ticks took about 0.3 ms longer, world busy time rose 5.9% to 8.0% and lighting CPU rose 5.9% at radius 24. `WorldMapExistingTerrain` raised lighting CPU 47.3% at radius 12 and 73.0% at radius 24.
 
 ## Features
 
@@ -163,7 +136,7 @@ Use [`/patchcounters`](#diagnostics) to check activity on your server.
 | `SharedInstanceStorage` | `true` | Preserves saved `instance-shared-` worlds on removal or restart with `Runtime.Compatibility.ExistingSharedInstances`. |
 | `WorldPauseCommand` | `false` | Enables `/world pause` in empty multiplayer worlds. |
 
-`SharedInstances` can change consumable dungeons. It needs `SharedInstanceStorage` and `Runtime.Compatibility.ExistingSharedInstances` set to `true`. Storage alone creates no worlds. [Turning storage off risks losing worlds](/mod/refixes/configuration#compatibility).
+`SharedInstanceStorage` alone creates no worlds. [Turning storage off risks losing worlds](/mod/refixes/configuration#compatibility).
 
 ## Recovery
 
@@ -186,13 +159,13 @@ Use [`/patchcounters`](#diagnostics) to check activity on your server.
 
 **`ShutdownSaveTimeout`** uses `Early.ShutdownSaveTimeoutSeconds`. `DeleteOnRemove` waits for the world config save before deleting the folder.
 
-**`TickSurvival`** stops the failed system's tick but applies queued changes without rollback. Hytale would otherwise stop the world, save it and use crash recovery. Refixes names the likely plugin at most once per system every five minutes. Failed saves retry at the next save. Three failures in five minutes crash the world.
+**`TickSurvival`** stops the failed system's tick but applies queued changes without rollback. Hytale would otherwise stop the world, save it and use crash recovery. Each failing system is logged at most every five minutes. Failed saves retry at the next save. Three failures in five minutes crash the world.
 
-**`CorruptSectionReset`** stores original bytes once in `mods/IroriPowered_Refixes/quarantine/block-sections/` as `block-section-<world>-<x>.<y>.<z>-<sha256>.bin` or `block-section-<sha256>-<id>.bin` without a label. Unsupported formats or failed quarantine writes prevent loading. `--verify-worlds` uses Hytale's own recovery instead.
+**`CorruptSectionReset`** keeps one copy of the original bytes in `mods/IroriPowered_Refixes/quarantine/block-sections/`. Unsupported formats or failed quarantine writes prevent loading. `--verify-worlds` uses Hytale's own recovery instead.
 
-**`UnresolvedNPCRoles`** leaves Hytale's SEVERE lines intact. Refixes warns once per missing name and remembers the last 256. Forgotten names can warn again.
+**`UnresolvedNPCRoles`** leaves Hytale's SEVERE lines intact and warns once per missing name.
 
-The NPC motion, collision, interaction and spawn selection warnings appear at most once per minute each. See [runtime messages](/mod/refixes/troubleshooting#runtime-messages) and [Flight Recorder counters](/mod/refixes/configuration#flight-recorder-events).
+The NPC motion, collision, interaction, spawn selection, entity viewer and despawn warnings appear at most once per minute each. [Flight Recorder counters](/mod/refixes/configuration#flight-recorder-events) count some of them.
 
 ## Compatibility
 
@@ -207,13 +180,11 @@ The NPC motion, collision, interaction and spawn selection warnings appear at mo
 | `UpdateModule` | `true` | Accepts an identity token for module update session checks. |
 | `WorldConfig` | `true` | Saves spawn provider changes. |
 
-The update service requires OAuth credentials even when the session check passes.
-
-For `ServerAuthManager`, use `--oauth-access-token`, `--oauth-refresh-token` and `--oauth-access-expires` or matching `HYTALE_SERVER_OAUTH_*` variables. Set `--profile-uuid` and `--profile-name` or `HYTALE_PROFILE_UUID` and `HYTALE_PROFILE_NAME`. Only an existing [`Early.ExternalAuthFile`](/mod/refixes/configuration#early-patches) receives refreshed tokens.
+The update service requires OAuth credentials even when the session check passes. For `ServerAuthManager`, use `--oauth-access-token`, `--oauth-refresh-token` and `--oauth-access-expires` or matching `HYTALE_SERVER_OAUTH_*` variables, and `--profile-uuid` and `--profile-name` or `HYTALE_PROFILE_UUID` and `HYTALE_PROFILE_NAME`.
 
 ### Runtime support hooks
 
-These switches support `config.json` features without enabling them. Missing requirements leave the feature inactive and log a warning.
+These switches support `config.json` features without enabling them. A feature without its switch stays off and logs a warning.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -232,13 +203,13 @@ These switches support `config.json` features without enabling them. Missing req
 | `HytaleServer` | `true` | Warns when the runtime Refixes plugin is not enabled. |
 | `PatchCounters` | `false` | Counts patch activity since server start for `/patchcounters`. |
 
-`/patchcounters` requires `hytale.command.refixes.patchcounters`. It shows each counted switch's state, times reached and times it changed the outcome. Zero hits mean no effect so far. Counts do not measure time saved. `ChunkStreaming` and `PathfindingBudget` have no counters.
+`/patchcounters` requires `hytale.command.refixes.patchcounters`. It shows each counted switch's state, times reached and times it changed the outcome. Counts do not measure time saved. Only `SpawnManagerRecalc`, `RepulsionTicker`, `RepulsionNeighbors`, `DefaultMovementResistance`, `CodecMetadata`, `AssetPartSnapshotSharing`, `WorldMapExistingTerrain`, `TickWait`, `PathfindingLimits` and `ChunkSaveQueueOrder` have counters.
 
 ## Experimental
 
 `Mixins.Experimental`
 
-Test on a copy first. The [soft limits](/mod/refixes/configuration#early-patches) exempt attacking NPCs and those with a marked target.
+Test on a copy first. The [soft limits](/mod/refixes/configuration#early-patches) apply.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -246,5 +217,5 @@ Test on a copy first. The [soft limits](/mod/refixes/configuration#early-patches
 
 ## Known issues
 
-- **A crash during a world transfer can lose or duplicate an NPC.** `Mixins.Correctness.WorldTransfer` handles refused transfers, not crashes. Each world saves separately: if the source saves the removal first, the NPC is lost; if the destination saves first, both worlds keep a copy. Vanilla Hytale has the same gap.
-- **Ticks can take longer on Hytale 0.8.1.** With 250 NPCs, repulsion and saving, defaults cut world thread CPU 38% against no Refixes but raised world busy time 16.5% and tick P99 10.9%, to 7.5 ms. Turning `TickWait` off recovers part of it, about 6.7% busy time in earlier runs. Hytale 0.9.0-pre.1.1 shows no busy time increase and an 11% to 14% lower tick P99.
+- **A crash during a world transfer can lose or duplicate an NPC.** `Mixins.Correctness.WorldTransfer` handles refused transfers, not crashes. Each world saves separately, so the NPC can end up in neither or both. Vanilla Hytale has the same gap.
+- **Ticks can take longer on Hytale 0.8.1.** With 250 NPCs, repulsion and saving, defaults raised tick P99 10.9%, to 7.5 ms, along with the busy time in [Measured effect](#measured-effect). Turning `TickWait` off recovers part of it, about 6.7% busy time on an earlier build. Hytale 0.9.0-pre.1.1 shows an 11% to 14% lower tick P99.

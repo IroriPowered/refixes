@@ -35,7 +35,7 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 | `ShutdownSaveTimeoutSeconds` | `10` | Shutdown save timeout in seconds. |
 | `ExternalAuthFile` | `""` | Existing JSON file for refreshed external session tokens, relative to the server folder. |
 
-**`ExternalAuthFile`** writes plain text with owner-only permissions `rw-------` and follows symlinks. Unlike Hytale's store, this file is not encrypted. Leave empty to write nothing.
+**`ExternalAuthFile`** is plain text with owner-only permissions and is not encrypted. Leave empty to write nothing.
 
 **At `0` or below:**
 
@@ -44,15 +44,15 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 - `PathfindingMaxNewSearchesPerTick` stops new searches except for exempt NPCs.
 - `PathfindingMaxNodeExpansionsPerTick` and `ShutdownSaveTimeoutSeconds` have no limit.
 
-**Pathfinding.** Per-search limits can only lower role limits. Defaults match Hytale's `MaxPathLength`, `MaxOpenNodes` and `MaxTotalNodes`. If your file has `80` and `400` for open and total nodes, use `200` and `900` to restore defaults.
+**Pathfinding.** Per-search limits can only lower role limits. Defaults match Hytale's `MaxPathLength`, `MaxOpenNodes` and `MaxTotalNodes`.
 
-Per-tick limits are soft. Searches cost the role's requested expansion limit each tick, not actual expansions. The first can exceed the remaining budget. Attacking NPCs and those with a marked target do not count.
+Per-tick limits are soft. Searches cost the role's requested expansion limit each tick, not actual expansions. The first search in a tick can exceed the remaining budget. Attacking NPCs and those with a marked target do not count.
 
-**Shutdown.** The timeout covers store resource saves, not chunk saves or the world stop save pass. It also covers world config saves and indexed storage close with `Mixins.Correctness.StorageOrdering`. The process can exit before a timed-out save finishes.
+**Shutdown.** The timeout covers store resource saves, not chunk saves. With `Mixins.Correctness.StorageOrdering` it also covers world config saves and indexed storage close.
 
 ### Outgoing packet queues
 
-`Early` requires `Mixins.Correctness.OutgoingQueueLimits` for these settings. Limits apply per Netty QUIC or Quiche connection. Exceeding one disconnects the player. Raising limits uses more memory without increasing speed.
+`Early` requires `Mixins.Correctness.OutgoingQueueLimits` for these settings. Limits apply per connection. Exceeding one disconnects the player. Raising limits uses more memory without increasing speed.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -63,13 +63,13 @@ Per-tick limits are soft. Searches cost the role's requested expansion limit eac
 
 Smaller positive byte limits rise to one asset part with a startup warning. Invalid values stop startup whenever early patches apply, even with this switch off.
 
-`0` disables the corresponding limit or check. A zero wait makes asset pack broadcasts count against limits. Additions and removals bypass limits without waiting. A player who stops reading can delay reloads for others by about the stall time.
+`0` disables the corresponding limit or check. A zero wait makes asset pack broadcasts count against limits. A player who stops reading can delay reloads for others by about the stall time.
 
 ## Unknown Block Cleaner
 
 `Runtime.Recovery.UnknownBlockCleaner`
 
-**Removal is permanent.** Back up the world and check `Exclude` first. Only sections loaded while enabled are scanned. See [exact-version limits](/mod/refixes/installing-refixes#exact-version-switches).
+**Removal is permanent.** Back up the world and check `Exclude` first. Only sections loaded while enabled are scanned. It has [exact-version limits](/mod/refixes/installing-refixes#exact-version-switches).
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -107,40 +107,38 @@ Enable either timer switch to affect new spawns. Items that cannot be picked up 
 
 ### AI Tick Throttler
 
-`Runtime.Tuning.AiTickThrottler` requires `Mixins.Compatibility.AiTickThrottler`. Distant NPCs tick less often unless in or just after combat, changing AI state or targeting players. A chunk is 32 blocks.
-
-Throttle freezes are not saved. **Another plugin's freeze during throttling persists and is saved.**
+`Runtime.Tuning.AiTickThrottler` requires `Mixins.Compatibility.AiTickThrottler`. Distant NPCs tick less often unless in or just after combat, changing AI state or targeting players. A chunk is 32 blocks. Throttle freezes are not saved. **Another plugin's freeze during throttling is saved.**
 
 | Key | Default | Description |
 |-----|---------|-------------|
 | `Enabled` | `false` | Turns the throttler on. |
 | `UpdateIntervalMs` | `150` | Milliseconds between scans, minimum 20 and preferably at most the longest tick interval. |
 | `MaxCycleMs` | `30` | Milliseconds per scan for new freezes, `0` for unlimited. |
-| `ScanShards` | `1` | Scans that new freezes are spread across. |
-| `NearChunks` | `2` | Full tick rate within this many chunks. |
-| `MidChunks` | `4` | Mid tick rate within this many chunks. |
-| `FarChunks` | `6` | Far tick rate within this many chunks. |
+| `ScanShards` | `1` | Scans that new freezes are spread across, minimum 1. |
+| `NearChunks` | `2` | Full tick rate within this many chunks, minimum 0. |
+| `MidChunks` | `4` | Mid tick rate within this many chunks, at least `NearChunks`. |
+| `FarChunks` | `6` | Far tick rate within this many chunks, at least `MidChunks`. |
 | `MidTickSeconds` | `0.2` | Seconds between mid band ticks. |
 | `FarTickSeconds` | `0.5` | Seconds between far band ticks. |
 | `VeryFarTickSeconds` | `1.0` | Seconds between ticks beyond the far band. |
 | `MinTickSeconds` | `0.05` | Minimum seconds between throttled ticks, never below the scan interval. |
 | `MaxStepSeconds` | `1.0` | Maximum simulated step in seconds, `0` for uncapped. |
 | `ActivationHysteresisChunks` | `0` | Extra chunks past a band before an NPC is first throttled. |
-| `MaxUnfreezesPerTick` | `10` | NPCs resumed per scan, excluding newly exempt NPCs. |
-| `MaxFreezesPerTick` | `20` | New freezes per scan. |
+| `MaxUnfreezesPerTick` | `10` | NPCs resumed per scan, excluding newly exempt NPCs, minimum 1. |
+| `MaxFreezesPerTick` | `20` | New freezes per scan, minimum 1. |
 | `ThrottleExcludedNpcTypes` | `[]` | NPC types never throttled. |
 | `ThrottleExcludeMounts` | `true` | Exempts ridden entities. |
 | `ThrottleExcludeFlying` | `true` | Exempts flying NPCs. |
 | `ThrottleExcludeAirborneOrDead` | `true` | Exempts airborne, falling or dead NPCs. |
 | `StepWithoutPlayers` | `false` | Keeps NPCs active in empty worlds. |
 
-Lower `MaxStepSeconds` values slow NPCs. With `StepWithoutPlayers` off, NPCs in empty worlds freeze immediately regardless of scan limits.
+With `StepWithoutPlayers` off, NPCs in empty worlds freeze immediately regardless of scan limits.
 
 ### Per Player Hot Radius
 
-`Runtime.Tuning.PerPlayerHotRadius` requires `Mixins.Compatibility.PlayerRadius`. Falling TPS shrinks the ticking radius from `MaxRadius` toward `MinRadius`. Distant blocks and NPCs stop ticking until TPS recovers. Disable to use Hytale's radius.
+`Runtime.Tuning.PerPlayerHotRadius` requires `Mixins.Compatibility.PlayerRadius`. Falling TPS shrinks the ticking radius from `MaxRadius` toward `MinRadius`. Distant blocks and NPCs stop ticking until TPS recovers.
 
-The memory guard also requires `Mixins.Compatibility.ServerViewRadius`. At startup, `mods/IroriPowered_Refixes/viewradius-restore` sets `MaxViewRadius` and is deleted, even with the service off.
+The memory guard also requires `Mixins.Compatibility.ServerViewRadius`. At every startup, `mods/IroriPowered_Refixes/viewradius-restore` restores `MaxViewRadius` and is deleted.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -152,9 +150,9 @@ The memory guard also requires `Mixins.Compatibility.ServerViewRadius`. At start
 | `TPSHighFraction` | `0.90` | TPS fraction that gives the largest radius. |
 | `MemoryGuardEnabled` | `false` | Lowers `MaxViewRadius` until memory pressure subsides. |
 | `MemoryHeapThreshold` | `0.85` | Heap usage after GC that counts as pressure. |
-| `MemoryMinViewRadius` | `2` | Lowest view radius the guard sets. |
+| `MemoryMinViewRadius` | `2` | Lowest view radius the guard sets, minimum 1. |
 | `MemoryViewDecreaseFactor` | `0.75` | View radius multiplier per step down. |
-| `MemoryRecoveryWaitSeconds` | `60` | Seconds without pressure per step back up. |
+| `MemoryRecoveryWaitSeconds` | `60` | Seconds without pressure per step back up, minimum 1. |
 
 ### Idle Player Handler
 
@@ -187,7 +185,7 @@ The memory guard also requires `Mixins.Compatibility.ServerViewRadius`. At start
 
 `Runtime.Features.ChunkLoader`
 
-Loaders keep their column, sections 0 to 9 and sections registered with `/chunkloader add` loaded and ticking. Sections loaded later are not added. Remove and re-add a loader to clear extra saved Y values.
+Loaders keep their column, sections 0 to 9 and sections registered with `/chunkloader add` loaded and ticking. Remove and re-add a loader to clear extra saved Y values.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -199,11 +197,11 @@ Loaders keep their column, sections 0 to 9 and sections registered with `/chunkl
 | `/chunkloader remove` | `hytale.command.refixes.chunkloader.remove` | Removes by position, `x` and `z` or `label`, optionally in `world`. |
 | `/chunkloader list` | `hytale.command.refixes.chunkloader.list` | Lists loaders in your world or `world`. |
 
-`--here` adds or removes loaders across your `/pos1` and `/pos2` selection. Each subcommand needs only its listed permission. Anyone can run `/chunkloader` for usage.
+`--here` adds or removes loaders across your `/pos1` and `/pos2` selection.
 
 ## Shared Instance Worlds
 
-`Runtime.Features.SharedInstances` requires `Mixins.Features.SharedInstances`. Explicit names and instance keys take priority.
+`Runtime.Features.SharedInstances` requires `Mixins.Features.SharedInstances`, `Mixins.Features.SharedInstanceStorage` and `Runtime.Compatibility.ExistingSharedInstances`. Explicit names and instance keys take priority.
 
 **Sharing changes consumable dungeons.** A shared breach reopens the same world with spent loot and enemies. If `ExcludedPrefixes` is `[]`, add `"Portals/"` for fresh breaches.
 
@@ -215,24 +213,18 @@ Loaders keep their column, sections 0 to 9 and sections registered with `/chunkl
 
 **Back up before enabling `ResetOnEmpty`.** It deletes only `instance-shared-...` worlds that had players this run, are empty and have a `WorldEmptyCondition` removal rule. Crashes and shutdowns do not count. Without `Mixins.Features.SharedInstanceStorage`, Hytale's removal rules decide instead.
 
-Use case-sensitive prefixes under `Server/Instances`, such as `Portals/Portals_Goblins`. Write `/` even on Windows. Refixes treats `\` as `/` and logs `/`. `""` matches every asset. The longest prefix wins and ties exclude.
+Use case-sensitive prefixes under `Server/Instances`, such as `Portals/Portals_Goblins`, with `/` as separator. `""` matches every asset. The longest prefix wins and ties exclude.
 
 | `IncludedPrefixes` | `ExcludedPrefixes` | Shared |
 |--------------------|--------------------|--------|
-| `[]` | `[]` | Every asset |
 | `[]` | `["Portals/"]` | Every asset except portal and breach worlds |
-| `[]` | `[""]` | Nothing |
-| `["The_Deepworks"]` | `["Portals/"]` | Only `The_Deepworks` |
 | `["Portals/Portals_Goblins"]` | `["Portals/"]` | Only the goblin breach |
 | `["Portals/"]` | `["Portals/"]` | Nothing, the tie excludes |
-| `["Portals/"]` | `["Portals/Debug_"]` | Every portal world except the debug ones |
 
-- Share `The_Deepworks` for one persistent dungeon or exclude for fresh visits.
 - The temple portal opens `Forgotten_Temple_Goblins`, which has its own `InstanceKey`, so Hytale already reuses one temple world and these lists do not affect it.
-- `Regions/` affects `/instances spawn` and instance blocks, not the permanent `Zone3_Taiga1` hub destination.
-- Exclude unused templates in `Defaults/`, test worlds and examples. Hytale deletes `CreativeHub` on removal.
+- `Regions/` affects `/instances spawn` and instance blocks, not the `Zone3_Taiga1` hub.
 
-Startup lists shared assets and warns about ties and unmatched inclusions. Saved worlds outside the rules load briefly at startup but get no new spawns. Refixes lists them and leaves them on disk until you delete them.
+Saved shared worlds outside the rules load briefly at startup but get no new spawns. They stay on disk until you delete them.
 
 ## Compatibility
 
@@ -246,18 +238,14 @@ Without `Mixins.Features.SharedInstanceStorage` and with `ResetOnEmpty` off, Ref
 
 ### Saved Throttler Cleanup
 
-`Runtime.Compatibility.TickThrottledCleanup` works on entity load even without early patches. See [exact-version limits](/mod/refixes/installing-refixes#exact-version-switches).
+`Runtime.Compatibility.TickThrottledCleanup` works on entity load even without early patches, within [exact-version limits](/mod/refixes/installing-refixes#exact-version-switches). **Removing Refixes too soon leaves saved NPCs frozen.** Keep it installed with `CleanupFrozenEntities` on until affected chunks load and save once.
 
 | Key | Default | Description |
 |-----|---------|-------------|
 | `CleanupFrozenEntities` | `true` | Clears freezes marked by Refixes. |
 | `CleanupExcludedNpcTypes` | `[]` | NPC types skipped by marked cleanup. |
-| `LegacyCleanup` | `false` | Also clears unmarked freezes on loading entities. Only Refixes 0.2.0 saved unmarked freezes. **It also unfreezes NPCs frozen with `/npc freeze`, the spawn page or another mod.** Turn it off once old saves have loaded and saved. |
+| `LegacyCleanup` | `false` | Also clears unmarked freezes on loading entities. Only very old Refixes saves have unmarked freezes. **It also unfreezes NPCs frozen with `/npc freeze`, the spawn page or another mod.** Turn it off once old saves have loaded and saved. |
 | `LegacyCleanupExcludedNpcTypes` | `[]` | NPC types skipped by legacy cleanup. |
-
-### AI-throttled NPCs
-
-**Removing Refixes too soon leaves saved NPCs frozen.** Keep it installed with `CleanupFrozenEntities` on until affected chunks load and save once.
 
 ## Watchdog Diagnostics
 
@@ -273,7 +261,7 @@ Checks run every 5 seconds after the activation delay. `Enabled`, `ShutdownOnDef
 | `ThreadTimeoutMs` | `30000` | Milliseconds without response before a world counts as stalled. |
 | `StallWorlds` | `[]` | Other worlds to check for stalls, case-insensitive. |
 
-`*` selects all except the default world and instances. For each stalled listed world the watchdog logs a thread dump every `ThreadTimeoutMs`. Neither Hytale nor Refixes restarts a stalled world.
+`*` selects all except the default world and instances. The watchdog logs a thread dump of each stalled listed world every `ThreadTimeoutMs`. Neither Hytale nor Refixes restarts a stalled world.
 
 ## Watchdog Recovery
 
@@ -285,15 +273,17 @@ Checks run every 5 seconds after the activation delay. `Enabled`, `ShutdownOnDef
 | `HaltOnShutdownTimeout` | `false` | Forces exit when shutdown exceeds `ShutdownTimeoutMs`. |
 | `ShutdownTimeoutMs` | `60000` | Milliseconds before forced exit. |
 
-**`HaltOnShutdownTimeout` exits with code 1.** It skips remaining saves and shutdown hooks. Unsaved data can be lost.
+**`HaltOnShutdownTimeout` exits with code 1.** It skips remaining saves and shutdown hooks.
 
 For crashes, Hytale uses the world's `CrashRecovery` block. Without one, only the default world uses the server's `Defaults.CrashRecovery`. Dedicated servers reload it unless configured otherwise or deleted on removal.
 
-When Hytale reloads a stopped or task-rejecting default world, the watchdog reports the crash with a thread dump. It waits `MaxAttempts` times `RetryDelaySeconds` plus `ThreadTimeoutMs`. The default is 3 attempts with a 35-second delay each. With `ShutdownOnDefaultWorldCrash` on, the watchdog shuts down the server if the world remains down. Stalls get no reload wait.
+To keep reloading a world, add `"CrashRecovery": {"Mode": "Reload", "MaxAttempts": 5, "Fallback": "None"}` to its config. **Without `Fallback`, the server shuts down after `MaxAttempts` failed reloads, 3 by default.**
+
+When Hytale reloads a crashed default world, the watchdog reports it with a thread dump. It waits `MaxAttempts` times the sum of `RetryDelaySeconds` and `ThreadTimeoutMs`, 105 seconds with defaults. With `ShutdownOnDefaultWorldCrash` on, it then shuts down the server if the world remains down. Stalls get no reload wait.
 
 ## Hytale settings without a patch
 
-Pass these before `-jar`, for example `java -Dhytale.rocksdb.io_threads=8 -jar HytaleServer.jar`. They do not change world data. Measure under normal load before keeping changes.
+Pass these before `-jar`, for example `java -Dhytale.rocksdb.io_threads=8 -jar HytaleServer.jar`.
 
 | Property | Default | Description |
 |----------|---------|-------------|
@@ -304,20 +294,7 @@ Pass these before `-jar`, for example `java -Dhytale.rocksdb.io_threads=8 -jar H
 
 Raise `hytale.rocksdb.io_threads` if chunk loads lag on fast disks with many scattered players.
 
-With [`Mixins.Correctness.ChunkSaveConcurrency`](/mod/refixes/patches#correctness) off, concurrent saves per world follow `java.util.concurrent.ForkJoinPool.common.parallelism` with a minimum of 8. On hosts with 9 or fewer processors, fast flight can leave enough unsaved sections to exhaust memory. Try `-Djava.util.concurrent.ForkJoinPool.common.parallelism=24`.
-
-## Removed settings
-
-Refixes removes retired settings from `config.json` and `Refixes.json`. It groups defaults in one warning and explains changed values separately. See [startup warnings](/mod/refixes/troubleshooting#startup-warnings).
-
-| Setting | Instead |
-|---------|---------|
-| `Runtime.Recovery.Watchdog.AutoRestartWorlds`, `RestartSaveTimeoutMs`, `AutoRestartingWorldFilter` and `Mixins.Compatibility.Watchdog` | Use Hytale [crash recovery](#watchdog-recovery). |
-| `Mixins.Tuning.CylinderVisibility`, `Early.CylinderVisibility.HeightMultiplier` and `Mixins.Experimental.Parallel.CollectVisible` | No replacement or measured gain. |
-| `Mixins.Optimizations.LightNeutralBlocks` and `SkipUnchangedLightSaves` | No replacement or measured gain. |
-| `Mixins.Compatibility.ChunkLoader` | Use `Runtime.Features.ChunkLoader`, which reloads the column after `/chunk unload`. |
-
-To replace `AutoRestartWorlds`, add `"CrashRecovery": {"Mode": "Reload", "MaxAttempts": 5, "Fallback": "None"}` to each affected world's config. Without `Mode`, a block reloads. **Without `Fallback`, the server shuts down after 3 failed reloads by default.** Refixes warns which worlds stay down or trigger shutdown. If `AutoRestartWorlds` was on, an empty `Runtime.Diagnostics.Watchdog.StallWorlds` inherits `AutoRestartingWorldFilter` or `[*]` for an empty filter.
+With [`Mixins.Correctness.ChunkSaveConcurrency`](/mod/refixes/patches#correctness) off, concurrent saves per world follow `java.util.concurrent.ForkJoinPool.common.parallelism`, at least 8. On hosts with 9 or fewer processors, fast flight can exhaust memory with unsaved sections. Try `-Djava.util.concurrent.ForkJoinPool.common.parallelism=24`.
 
 ## Flight Recorder Events
 
@@ -335,10 +312,4 @@ Read `Mods`, `Refixes` with the [jfr tool](https://docs.oracle.com/en/java/javas
 | `refixes.Action` | `category`, `message` | On `Watchdog`, `IdleWorldPause` or `PerPlayerHotRadius` actions. |
 | `refixes.Setting` | `name`, `value` | At startup and at each recording chunk. |
 
-A `counter` gives the change since the last event. Skip the first when recording starts late because it includes earlier counts. A `gauge` gives the current value. Messages omit player names, IP addresses and file paths.
-
-- Gauges: `AiTickThrottler throttled`, `AiTickThrottler active`, `AiTickThrottler cycle ms`, `IdlePlayer idle`, `IdleWorldPause paused worlds`, `PerPlayerHotRadius radius`, `PathfindingBudget deferrals`.
-- Counters: `AiTickThrottler froze`, `AiTickThrottler unfroze`, `AiTickThrottler budget exceeded`, `IdlePlayer applied`, `IdlePlayer restored`, `UnknownBlockCleaner removed`, `Netty queue limit disconnects`, `Quiche queue limit disconnects`, `Corrupt sections quarantined`, `Section quarantine failures`, `Invalid NPC moves reset`, `Interaction sync gaps skipped`, `Invalid collision checks skipped`.
-- With `Mixins.Diagnostics.PatchCounters`: `Patch <switch> reached` and `Patch <switch> effect`, as in `/patchcounters`.
-
-Settings include `Refixes version`, `Hytale server version`, `Early patches` with the version check, `Patch counters` and non-default values by path, such as `Mixins.Tuning.TickWait`.
+A `counter` gives the change since the last event. Skip the first when recording starts late. A `gauge` gives the current value. Feature metrics appear only when their feature is enabled, and early patch counters only while their patch applies. Early counters include `Invalid NPC moves reset`, `Interaction sync gaps skipped` and `Invalid collision checks skipped`. With `Mixins.Diagnostics.PatchCounters`, `Patch <switch> reached` and `Patch <switch> effect` match `/patchcounters`. `PathfindingBudget deferrals` stays 0 without `Mixins.Experimental.PathfindingBudget`. Messages omit player names, IP addresses and file paths.
