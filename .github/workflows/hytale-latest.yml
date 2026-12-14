@@ -38,14 +38,13 @@ jobs:
           echo "Hytale ${{ matrix.channel }}: $version" | tee -a "$GITHUB_STEP_SUMMARY"
           curl -fsSL "$base/$version/Server-$version.jar" -o "$RUNNER_TEMP/server.jar"
       - name: Fetch the latest Refixes release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/check/earlyplugins"
-          release=$(curl -fsSL https://api.github.com/repos/IroriPowered/refixes/releases/latest)
-          tag=$(jq -r .tag_name <<<"$release")
-          url=$(jq -r '.assets[] | select(.name | test("^refixes-.*\\.jar$")) | .browser_download_url' <<<"$release")
-          test -n "$url"
+          tag=$(gh release view --repo IroriPowered/refixes --json tagName --jq .tagName)
           echo "Refixes $tag" | tee -a "$GITHUB_STEP_SUMMARY"
-          curl -fsSL -o "$RUNNER_TEMP/check/earlyplugins/refixes.jar" "$url"
+          gh release download "$tag" --repo IroriPowered/refixes --pattern 'refixes-*.jar' --dir "$RUNNER_TEMP/check/earlyplugins"
       - name: Fetch the pinned Hyinit release
         run: bash scripts/fetch-hyinit.sh "$RUNNER_TEMP/Hyinit.jar"
       - name: Strict Hyinit check of the released JAR
