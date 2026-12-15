@@ -74,7 +74,6 @@ import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nonnull;
 
 public class Refixes extends JavaPlugin {
-
     private static final HytaleLogger LOGGER = Logs.logger();
 
     private static Refixes instance;
@@ -240,7 +239,10 @@ public class Refixes extends JavaPlugin {
         EarlyOptions.MAX_SECTIONS_PER_SECOND_LOCAL.setSupplier(
                 () -> config.getValue(EarlyConfig.MAX_SECTIONS_PER_SECOND_LOCAL));
         EarlyOptions.MAX_SECTIONS_PER_TICK.setSupplier(() -> config.getValue(EarlyConfig.MAX_SECTIONS_PER_TICK));
+        EarlyOptions.MAX_SECTIONS_PER_TICK_CUBIC.setSupplier(
+                () -> config.getValue(EarlyConfig.MAX_SECTIONS_PER_TICK_CUBIC));
         EarlyOptions.CHUNK_UNLOAD_OFFSET.setSupplier(() -> config.getValue(EarlyConfig.UNLOAD_DISTANCE_OFFSET));
+        EarlyOptions.CUBIC_VERTICAL_RADIUS.setSupplier(() -> config.getValue(EarlyConfig.CUBIC_VERTICAL_RADIUS));
         EarlyOptions.VANILLA_KEEP_SPAWN_LOADED.setSupplier(
                 () -> config.getValue(EarlyConfig.VANILLA_KEEP_SPAWN_LOADED));
 
@@ -263,6 +265,8 @@ public class Refixes extends JavaPlugin {
                 () -> config.getValue(EarlyConfig.PATHFINDING_MAX_NODE_EXPANSIONS_PER_TICK));
         EarlyOptions.SHUTDOWN_SAVE_TIMEOUT_SECONDS.setSupplier(
                 () -> config.getValue(EarlyConfig.SHUTDOWN_SAVE_TIMEOUT_SECONDS));
+        EarlyOptions.BACKGROUND_SAVE_WAIT_SECONDS.setSupplier(
+                () -> config.getValue(EarlyConfig.BACKGROUND_SAVE_WAIT_SECONDS));
         EarlyOptions.EXTERNAL_AUTH_FILE.setSupplier(() -> config.getValue(EarlyConfig.EXTERNAL_AUTH_FILE));
 
         EarlyOptions.setAvailable(true);
@@ -447,7 +451,6 @@ public class Refixes extends JavaPlugin {
         applyFix(name, apply, fix);
     }
 
-    /** For features that fall back to value checks when their ownership Mixins are missing. */
     private void applyFixWithFallback(String name, boolean apply, Runnable fix, String... mixins) {
         if (apply && !Early.hasMixins(mixins)) {
             LOGGER.atInfo().log("%s runs in value-check mode because its Hyinit patches are not loaded", name);

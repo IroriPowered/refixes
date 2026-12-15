@@ -6,35 +6,46 @@ import com.hypixel.hytale.server.core.entity.entities.Player;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.WorldMapTracker;
-import com.llamalad7.mixinextras.sugar.Local;
+import com.hypixel.hytale.server.core.universe.world.worldmap.WorldMapSettings;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.IntSupplier;
 import java.util.function.LongFunction;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(WorldMapTracker.class)
 public abstract class MixinWorldMapTrackerMissingTerrainV08 {
-
     @Shadow
     @Final
     private PlayerRef playerRef;
-
-    @Shadow
-    private int lastChunkX;
-
-    @Shadow
-    private int lastChunkZ;
 
     @Unique
     private final ExistingTerrainMap refixes$terrain = new ExistingTerrainMap();
 
     @Unique
-    private final IntSupplier refixes$viewRadius = () -> refixes$clientViewRadius();
+    private boolean refixes$fixedArea;
+
+    @Inject(
+            method = "updateWorldMap",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lcom/hypixel/hytale/server/core/universe/world/WorldMapTracker;processPendingImages(Lcom/hypixel/hytale/server/core/universe/world/World;)V"),
+            require = 2,
+            allow = 2)
+    private void refixes$beginImageTick(
+            World world, float dt, WorldMapSettings settings, int radius, int x, int z, CallbackInfo ci) {
+        refixes$fixedArea = settings.getWorldMapArea() != null;
+        if (!refixes$fixedArea) {
+            refixes$terrain.beginTick(world.getChunkStore(), x, z, refixes$clientViewRadius(), System.nanoTime());
+        }
+    }
 
     @ModifyArg(
             method = "loadImages",
@@ -47,8 +58,8 @@ public abstract class MixinWorldMapTrackerMissingTerrainV08 {
             require = 1,
             allow = 1)
     private LongFunction<CompletableFuture<MapImage>> refixes$drawExistingTerrain(
-            LongFunction<CompletableFuture<MapImage>> images, @Local(argsOnly = true) World world) {
-        return refixes$terrain.use(world, images, lastChunkX, lastChunkZ, refixes$viewRadius);
+            LongFunction<CompletableFuture<MapImage>> images) {
+        return refixes$terrain.use(images);
     }
 
     @ModifyArg(
@@ -62,10 +73,8 @@ public abstract class MixinWorldMapTrackerMissingTerrainV08 {
             require = 1,
             allow = 1)
     private LongFunction<CompletableFuture<MapImage>> refixes$reloadExistingTerrain(
-            LongFunction<CompletableFuture<MapImage>> images, @Local(argsOnly = true) World world) {
-        return refixes$terrain
-                .use(world, images, lastChunkX, lastChunkZ, refixes$viewRadius)
-                .recheck();
+            LongFunction<CompletableFuture<MapImage>> images) {
+        return refixes$fixedArea ? images : refixes$terrain.use(images);
     }
 
     @Unique

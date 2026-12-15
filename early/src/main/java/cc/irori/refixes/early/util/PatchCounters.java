@@ -22,6 +22,13 @@ public final class PatchCounters {
             "MixinDefaultMovementResistance",
             "default resistance lookups",
             "shared config returned");
+    public static final Counter FLOCK_SENSOR_GATE = new Counter(
+            "FlockSensorGate", "MixinFlockSensorGate", "flock join searches", "skipped with every NPC in a flock");
+    public static final Counter GENERATOR_ALLOCATIONS = new Counter(
+            "GeneratorAllocations",
+            "MixinCountedPixelContainerSingleton",
+            "single-biome lists needed",
+            "cached list reused");
     public static final Counter CODEC_METADATA =
             new Counter("CodecMetadata", "MixinCodecMetadata", "codec contexts created", "metadata maps shared");
     public static final Counter WORLD_MAP_EXISTING_TERRAIN = new Counter(
@@ -31,6 +38,15 @@ public final class PatchCounters {
             "answered as missing terrain");
     public static final Counter ASSET_PART_SNAPSHOT_SHARING = new Counter(
             "AssetPartSnapshotSharing", "MixinPacketHandlerAssetParts", "asset parts sent", "shared snapshot reused");
+    public static final Counter CUBIC_VERTICAL_RADIUS = new Counter(
+            "CubicVerticalRadius",
+            "MixinChunkTrackerVerticalRadius",
+            "tracker ticks with a vertical limit",
+            "sphere cells skipped");
+    public static final Counter EFFECT_REFRESH_SYNC =
+            new Counter("EffectRefreshSync", "MixinEffectRefreshSync", "effect refreshes", "refreshes not sent");
+    public static final Counter ENTITY_UPDATE_REUSE =
+            new Counter("EntityUpdateReuse", "MixinEntityViewerReuse", "entity updates queued", "reused from pool");
     public static final Counter TICK_WAIT = new Counter("TickWait", "MixinTickSleep", "wait spins", "short sleeps");
     public static final Counter PATHFINDING_LIMITS =
             new Counter("PathfindingLimits", "MixinAStarLimits", "path searches", "searches with lowered limits");
@@ -42,9 +58,14 @@ public final class PatchCounters {
             REPULSION_TICKER,
             REPULSION_NEIGHBORS,
             DEFAULT_MOVEMENT_RESISTANCE,
+            FLOCK_SENSOR_GATE,
+            GENERATOR_ALLOCATIONS,
             CODEC_METADATA,
             ASSET_PART_SNAPSHOT_SHARING,
+            EFFECT_REFRESH_SYNC,
+            ENTITY_UPDATE_REUSE,
             WORLD_MAP_EXISTING_TERRAIN,
+            CUBIC_VERTICAL_RADIUS,
             TICK_WAIT,
             PATHFINDING_LIMITS,
             CHUNK_SAVE_QUEUE_ORDER);

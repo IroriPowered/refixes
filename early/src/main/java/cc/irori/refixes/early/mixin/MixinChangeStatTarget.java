@@ -16,14 +16,9 @@ import org.spongepowered.asm.mixin.Shadow;
 @IfHytale("<0.9.0-0")
 @Mixin(ChangeStatInteraction.class)
 public abstract class MixinChangeStatTarget extends ChangeStatBaseInteraction {
-
     @Shadow
     protected boolean useAbilityCost;
 
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 firstRun: resolve the Entity target before changing stats.
-     */
     @Overwrite
     protected void firstRun(
             @Nonnull InteractionType type,

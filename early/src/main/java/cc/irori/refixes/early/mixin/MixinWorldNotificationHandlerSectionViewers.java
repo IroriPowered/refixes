@@ -21,7 +21,6 @@ import org.spongepowered.asm.mixin.Unique;
 @IfHytale("<0.9.0-0")
 @Mixin(WorldNotificationHandler.class)
 public abstract class MixinWorldNotificationHandlerSectionViewers {
-
     @Shadow
     @Final
     @Nonnull
@@ -40,10 +39,6 @@ public abstract class MixinWorldNotificationHandlerSectionViewers {
             int id,
             @Nonnull BlockParticleEvent particleType);
 
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 fix: the viewer must have the section loaded.
-     */
     @Overwrite
     public void sendBlockParticle(
             final double x,
@@ -54,10 +49,6 @@ public abstract class MixinWorldNotificationHandlerSectionViewers {
         refixes$sendIfSectionLoaded(world.getChunkStore(), getBlockParticlePacket(x, y, z, id, particleType), x, y, z);
     }
 
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 fix: the viewer must have the section loaded.
-     */
     @Overwrite
     public void sendBlockParticle(
             @Nonnull final ChunkGrid chunkGrid,
@@ -69,10 +60,6 @@ public abstract class MixinWorldNotificationHandlerSectionViewers {
         refixes$sendIfSectionLoaded(chunkGrid, getBlockParticlePacket(chunkGrid, x, y, z, id, particleType), x, y, z);
     }
 
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 fix: the viewer must have the section loaded.
-     */
     @Overwrite
     public void sendBlockParticle(
             @Nonnull final PlayerRef playerRef,
@@ -88,10 +75,6 @@ public abstract class MixinWorldNotificationHandlerSectionViewers {
         }
     }
 
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 fix: the viewer must have the section loaded.
-     */
     @Overwrite
     public void sendFluidParticle(
             final double x,

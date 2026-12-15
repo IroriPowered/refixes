@@ -17,10 +17,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
-// Players change worlds through PlayerRef, not TeleportSystems.MoveSystem, so their combat clock is rebased here.
 @Mixin(PlayerRef.class)
 public class MixinPlayerRefCombatClock {
-
     @Unique
     private Instant refixes$removedFromStoreAt;
 

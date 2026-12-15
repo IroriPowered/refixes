@@ -1,5 +1,7 @@
 package cc.irori.refixes.config;
 
+import cc.irori.refixes.config.impl.EarlyConfig;
+import cc.irori.refixes.config.impl.RefixesConfig;
 import cc.irori.refixes.listener.CrashRecoveryNotice;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -17,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 
 public final class UnknownConfigKeys {
-
     private static final String CRASH_RECOVERY =
             "Hytale reloads a crashed world that has a CrashRecovery block in its config, and the default world"
                     + " through Defaults.CrashRecovery";
@@ -57,15 +58,28 @@ public final class UnknownConfigKeys {
         if (!Files.exists(path)) return new Snapshot(List.of(), null);
         String text = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
         CollectingExtraInfo extraInfo = new CollectingExtraInfo();
-        codec.decodeJson(RawJsonReader.fromJsonString(text), extraInfo);
+        Object decoded = codec.decodeJson(RawJsonReader.fromJsonString(text), extraInfo);
         extraInfo.getValidationResults().logOrThrowValidatorExceptions(HytaleLogger.getLogger());
         List<String> unknownKeys = List.copyOf(extraInfo.getUnknownKeys());
-        if (unknownKeys.isEmpty()) return new Snapshot(unknownKeys, null);
+        boolean customLimit = decoded instanceof RefixesConfig
+                && !EarlyConfig.MAX_SECTIONS_PER_TICK
+                        .defaultValue()
+                        .equals(EarlyConfig.get().getValue(EarlyConfig.MAX_SECTIONS_PER_TICK));
+        if (unknownKeys.isEmpty() && !customLimit) return new Snapshot(unknownKeys, null);
         JsonElement saved;
         try {
             saved = JsonParser.parseString(text);
         } catch (RuntimeException e) {
             saved = null;
+        }
+        if (customLimit
+                && saved instanceof JsonObject root
+                && root.get("Early") instanceof JsonObject early
+                && early.has(EarlyConfig.MAX_SECTIONS_PER_TICK.name())
+                && !early.has(EarlyConfig.MAX_SECTIONS_PER_TICK_CUBIC.name())) {
+            EarlyConfig config = EarlyConfig.get();
+            config.setValue(
+                    EarlyConfig.MAX_SECTIONS_PER_TICK_CUBIC, config.getValue(EarlyConfig.MAX_SECTIONS_PER_TICK));
         }
         return new Snapshot(unknownKeys, saved);
     }

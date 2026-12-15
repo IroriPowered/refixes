@@ -14,11 +14,6 @@ import org.spongepowered.asm.mixin.Overwrite;
 @IfHytale("<0.9.0-0")
 @Mixin(FiniteFluidTicker.class)
 public abstract class MixinFluidDrain {
-
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 spreadDownwards: stop when the top of the column is in a missing section.
-     */
     @Overwrite
     private boolean spreadDownwards(
             @Nonnull FluidTicker.Accessor accessor,
@@ -63,11 +58,6 @@ public abstract class MixinFluidDrain {
         return updated;
     }
 
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 drainFromTopBlock: lower a partly drained block by the drained levels and wake the
-     *     blocks around every drained block.
-     */
     @Overwrite
     private boolean drainFromTopBlock(
             @Nonnull FluidTicker.Accessor accessor,
@@ -124,10 +114,6 @@ public abstract class MixinFluidDrain {
         }
     }
 
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 getTopY: stop at a section above that is not loaded.
-     */
     @Overwrite
     private int getTopY(
             @Nonnull FluidTicker.Accessor accessor,

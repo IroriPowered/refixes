@@ -18,29 +18,28 @@ import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.WorldConfig;
 import com.hypixel.hytale.server.core.universe.world.events.AllWorldsLoadedEvent;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 public class WatchdogService {
-
     private static final long ALERT_REPEAT_MS = 60_000L;
     private static final HytaleLogger LOGGER = Logs.logger();
 
-    private final AtomicLong defaultWorldResponse = new AtomicLong(System.currentTimeMillis());
+    private final Heartbeats<World> heartbeats = new Heartbeats<>(System::currentTimeMillis);
+    private final ThreadDumps dumps = new ThreadDumps(Thread::getAllStackTraces);
     private final AtomicBoolean armed = new AtomicBoolean();
-    private final StallTracker<World> stalls = new StallTracker<>();
 
     private volatile boolean stopped;
     private Thread watchdogThread;
     private World lastDefaultWorld;
     private volatile boolean defaultWorldDown;
-    private volatile long deferredSince;
     private long lastAlertAt;
 
     private volatile State state = State.ACTIVATING;
@@ -67,12 +66,13 @@ public class WatchdogService {
             return;
         }
         lastDefaultWorld = Universe.get().getDefaultWorld();
-        defaultWorldResponse.set(System.currentTimeMillis());
+        heartbeats.defaultResponse = System.currentTimeMillis();
         start();
     }
 
     public synchronized void unregisterService() {
         stopped = true;
+        heartbeats.stop();
         LOGGER.atInfo().log("Stopping server watchdog");
         if (watchdogThread != null
                 && !(HytaleServer.get().isShuttingDown()
@@ -102,14 +102,17 @@ public class WatchdogService {
             state = State.RUNNING;
             LOGGER.atInfo().log("Watchdog running");
 
+            dumps.beginBatch();
             while (true) {
                 if (watchForServerShutdown()) return;
 
-                // Send request -> wait -> check response
                 requestDefaultWorldResponse();
                 requestStallResponses();
+                heartbeats.finishPoll();
+                dumps.dump(false);
                 Thread.sleep(5000);
                 if (watchForServerShutdown()) return;
+                dumps.beginBatch();
                 watchForDefaultWorld();
                 watchForStalledWorlds();
             }
@@ -124,17 +127,24 @@ public class WatchdogService {
     private void requestDefaultWorldResponse() throws InterruptedException {
         if (!WatchdogConfig.get().getValue(WatchdogConfig.ENABLED)
                 && !WatchdogRecoveryConfig.get().getValue(WatchdogRecoveryConfig.SHUTDOWN_ON_DEFAULT_WORLD_CRASH)) {
+            heartbeats.forgetDefault();
             return;
         }
 
         World world = Universe.get().getDefaultWorld();
         if (world == null && Options.isBare()) {
+            heartbeats.forgetDefault();
             return;
         }
         defaultWorldDown = world == null || !world.isAlive();
         long deferral = hytaleReloadMillis(world != null ? world : lastDefaultWorld);
         long now = System.currentTimeMillis();
-        Verdict verdict = assess(!defaultWorldDown, !defaultWorldDown && world.isStarted(), deferral, now);
+        Verdict verdict = heartbeats.assess(
+                lastDefaultWorld,
+                defaultWorldDown ? null : world,
+                !defaultWorldDown && world.isStarted(),
+                deferral,
+                now);
         if (verdict == Verdict.RELOADING || verdict == Verdict.DOWN) {
             String reason = defaultWorldDown
                     ? "Default world " + (world != null ? world.getName() + " " : "") + "is not alive."
@@ -144,42 +154,20 @@ public class WatchdogService {
         }
         if (lastDefaultWorld != world) {
             LOGGER.atInfo().log("Default world changed to %s (%d)", world.getName(), world.hashCode());
-            defaultWorldResponse.set(now);
             lastDefaultWorld = world;
         }
 
-        if (verdict == Verdict.STARTING) {
-            defaultWorldResponse.set(now);
-            return;
-        }
+        if (verdict == Verdict.STARTING) return;
 
         try {
-            world.execute(() -> responded(System.currentTimeMillis()));
-        } catch (Exception e) {
+            heartbeats.expect(world, now);
+        } catch (RuntimeException e) {
             report(
                     "World " + world.getName() + " was unable to accept tasks. The world may have been crashed.",
                     e,
-                    window(deferral, now),
+                    heartbeats.window(deferral, now),
                     deferral);
         }
-    }
-
-    Verdict assess(boolean alive, boolean started, long deferral, long now) {
-        if (!alive) return window(deferral, now);
-        if (started) return Verdict.RUNNING;
-        if (deferredSince == 0) return Verdict.STARTING;
-        return window(deferral, now) == Verdict.RELOADING ? Verdict.STARTING : Verdict.DOWN;
-    }
-
-    void responded(long now) {
-        defaultWorldResponse.set(now);
-        deferredSince = 0;
-    }
-
-    private Verdict window(long deferral, long now) {
-        if (deferral < 0) return Verdict.DOWN;
-        if (deferredSince == 0) deferredSince = now;
-        return now - deferredSince <= deferral ? Verdict.RELOADING : Verdict.DOWN;
     }
 
     private void report(String reason, @Nullable Throwable cause, Verdict verdict, long deferral)
@@ -215,11 +203,11 @@ public class WatchdogService {
             return;
         }
 
-        if (lastDefaultWorld == null || defaultWorldDown) {
+        if (lastDefaultWorld == null || defaultWorldDown || Universe.get().getDefaultWorld() != lastDefaultWorld) {
             return;
         }
 
-        long elapsed = System.currentTimeMillis() - defaultWorldResponse.get();
+        long elapsed = System.currentTimeMillis() - heartbeats.defaultResponse;
         if (elapsed > WatchdogConfig.get().getValue(WatchdogConfig.THREAD_TIMEOUT_MS)) {
             alert("World " + lastDefaultWorld.getName() + " did not respond for " + (elapsed / 1000) + " seconds.");
         }
@@ -227,24 +215,17 @@ public class WatchdogService {
 
     private void requestStallResponses() {
         String[] selection = WatchdogConfig.get().getValue(WatchdogConfig.STALL_WORLDS);
-        if (selection.length == 0) {
-            stalls.retain(Set.of());
-            return;
-        }
+        if (selection.length == 0) return;
         HytaleServerConfig config = HytaleServer.get().getConfig();
         String defaultWorld = config != null ? config.getDefaults().getWorld() : null;
         long now = System.currentTimeMillis();
-        Set<World> watched = new HashSet<>();
         for (World world : Universe.get().getWorlds().values()) {
             if (!world.isStarted() || !stallWatched(world.getName(), selection, defaultWorld)) continue;
-            watched.add(world);
-            stalls.expect(world, now);
             try {
-                world.execute(() -> stalls.responded(world, System.currentTimeMillis()));
+                heartbeats.expect(world, now);
             } catch (RuntimeException ignored) {
             }
         }
-        stalls.retain(watched);
     }
 
     static boolean stallWatched(String name, String[] selection, @Nullable String defaultWorld) {
@@ -260,40 +241,123 @@ public class WatchdogService {
 
     private void watchForStalledWorlds() {
         long timeout = WatchdogConfig.get().getValue(WatchdogConfig.THREAD_TIMEOUT_MS);
-        for (var stall : stalls.stalled(System.currentTimeMillis(), timeout).entrySet()) {
+        for (var stall : heartbeats.stalled(System.currentTimeMillis(), timeout).entrySet()) {
             World world = stall.getKey();
-            if (!world.isAlive()) continue;
+            if (!world.isAlive() || Universe.get().getWorld(world.getName()) != world) continue;
             String reason = "World " + world.getName() + " did not respond for " + stall.getValue() / 1000
                     + " seconds. The watchdog only reports it, neither Refixes nor Hytale restarts a stalled world.";
             LOGGER.atSevere().log("%s", reason);
             RefixesEvents.action("Watchdog", reason);
-            dumpThreads(world.getName());
+            dumps.include(world.getName());
         }
     }
 
-    static final class StallTracker<K> {
-        private final Map<K, Long> responses = new ConcurrentHashMap<>();
+    static final class Heartbeats<K extends Executor> {
+        private final Map<K, Probe> probes = new IdentityHashMap<>();
+        private final LongSupplier clock;
+        private K defaultWorld;
+        private volatile long defaultResponse;
+        private long deferredSince;
+        private boolean stopped;
 
-        void expect(K key, long now) {
-            responses.putIfAbsent(key, now);
+        Heartbeats(LongSupplier clock) {
+            this.clock = clock;
         }
 
-        void responded(K key, long now) {
-            responses.computeIfPresent(key, (ignored, last) -> now);
+        synchronized Verdict assess(@Nullable K previous, @Nullable K alive, boolean started, long deferral, long now) {
+            if (alive == null || !started) forgetDefault();
+            if (alive == null) return window(deferral, now);
+            if (started) {
+                if (alive != previous) defaultResponse = now;
+                if (!stopped) defaultWorld = alive;
+                return Verdict.RUNNING;
+            }
+            if (deferredSince != 0 && window(deferral, now) == Verdict.DOWN) return Verdict.DOWN;
+            defaultResponse = now;
+            return Verdict.STARTING;
         }
 
-        void retain(Set<K> keys) {
-            responses.keySet().retainAll(keys);
+        synchronized Verdict window(long deferral, long now) {
+            if (deferral < 0) return Verdict.DOWN;
+            if (deferredSince == 0) deferredSince = now;
+            return now - deferredSince <= deferral ? Verdict.RELOADING : Verdict.DOWN;
         }
 
-        Map<K, Long> stalled(long now, long timeout) {
-            Map<K, Long> stalled = new LinkedHashMap<>();
-            for (var entry : responses.entrySet()) {
-                long elapsed = now - entry.getValue();
-                if (elapsed > timeout && responses.replace(entry.getKey(), entry.getValue(), now))
-                    stalled.put(entry.getKey(), elapsed);
+        synchronized void forgetDefault() {
+            if (defaultWorld != null) probes.remove(defaultWorld);
+            defaultWorld = null;
+        }
+
+        synchronized void expect(K world, long now) {
+            if (stopped) return;
+            Probe probe = probes.get(world);
+            if (probe == null) {
+                probe = new Probe(world, now);
+                probes.put(world, probe);
+            }
+            probe.watched = true;
+            if (probe.pending) return;
+            probe.pending = true;
+            try {
+                world.execute(probe);
+            } catch (RuntimeException failure) {
+                probe.pending = false;
+                throw failure;
+            }
+        }
+
+        synchronized void finishPoll() {
+            var iterator = probes.values().iterator();
+            while (iterator.hasNext()) {
+                Probe probe = iterator.next();
+                if (!probe.watched) iterator.remove();
+                probe.watched = false;
+            }
+        }
+
+        synchronized void stop() {
+            stopped = true;
+            defaultWorld = null;
+            probes.clear();
+        }
+
+        synchronized Map<K, Long> stalled(long now, long timeout) {
+            Map<K, Long> stalled = Map.of();
+            for (Probe probe : probes.values()) {
+                if (probe.world == defaultWorld) continue;
+                long elapsed = now - probe.lastResponse;
+                if (elapsed > timeout) {
+                    if (stalled.isEmpty()) stalled = new IdentityHashMap<>();
+                    stalled.put(probe.world, elapsed);
+                    probe.lastResponse = now;
+                }
             }
             return stalled;
+        }
+
+        private final class Probe implements Runnable {
+            final K world;
+            long lastResponse;
+            boolean watched;
+            boolean pending;
+
+            Probe(K world, long now) {
+                this.world = world;
+                this.lastResponse = now;
+            }
+
+            @Override
+            public void run() {
+                synchronized (Heartbeats.this) {
+                    if (probes.get(world) != this) return;
+                    lastResponse = clock.getAsLong();
+                    pending = false;
+                    if (world == defaultWorld) {
+                        defaultResponse = lastResponse;
+                        deferredSince = 0;
+                    }
+                }
+            }
         }
     }
 
@@ -305,7 +369,7 @@ public class WatchdogService {
         boolean shutdown =
                 WatchdogRecoveryConfig.get().getValue(WatchdogRecoveryConfig.SHUTDOWN_ON_DEFAULT_WORLD_CRASH);
         long now = System.currentTimeMillis();
-        boolean repeat = lastAlertAt != 0 && defaultWorldResponse.get() < lastAlertAt;
+        boolean repeat = lastAlertAt != 0 && heartbeats.defaultResponse < lastAlertAt;
         if (repeat && now - lastAlertAt < ALERT_REPEAT_MS && (!shutdown || hytaleReloads)) {
             return;
         }
@@ -313,7 +377,7 @@ public class WatchdogService {
         LOGGER.atSevere().log("========== WATCHDOG ALERT ==========");
         LOGGER.atSevere().withCause(cause).log("Reason: %s", reason);
         RefixesEvents.action("Watchdog", reason);
-        if (WatchdogConfig.get().getValue(WatchdogConfig.ENABLED)) dumpThreads();
+        if (WatchdogConfig.get().getValue(WatchdogConfig.ENABLED)) dumps.dump(true);
         if (!shutdown) return;
         if (hytaleReloads) {
             LOGGER.atWarning().log(
@@ -337,23 +401,38 @@ public class WatchdogService {
         return false;
     }
 
-    private static void dumpThreads() {
-        dumpThreads(null);
-    }
+    static final class ThreadDumps {
+        private final Supplier<Map<Thread, StackTraceElement[]>> snapshot;
+        private final Set<String> stalledThreads = new HashSet<>();
+        private boolean dumped;
 
-    private static void dumpThreads(@Nullable String worldName) {
-        boolean dumpAllThreads = WatchdogConfig.get().getValue(WatchdogConfig.DUMP_ALL_THREADS);
+        ThreadDumps(Supplier<Map<Thread, StackTraceElement[]>> snapshot) {
+            this.snapshot = snapshot;
+        }
 
-        Thread.getAllStackTraces().forEach((thread, stackTrace) -> {
-            if (dumpAllThreads
-                    || (worldName == null && thread.getName().startsWith("WorldThread"))
-                    || (worldName != null && thread.getName().equals("WorldThread - " + worldName))) {
-                LOGGER.atSevere().log("Thread: %s (ID: %d):", thread.getName(), thread.getId());
-                for (StackTraceElement element : stackTrace) {
-                    LOGGER.atSevere().log("    at %s", element.toString());
+        void beginBatch() {
+            dumped = false;
+            stalledThreads.clear();
+        }
+
+        void include(String worldName) {
+            if (!dumped) stalledThreads.add("WorldThread - " + worldName);
+        }
+
+        void dump(boolean allWorlds) {
+            if (dumped || (!allWorlds && stalledThreads.isEmpty())) return;
+            dumped = true;
+            boolean allThreads = WatchdogConfig.get().getValue(WatchdogConfig.DUMP_ALL_THREADS);
+            snapshot.get().forEach((thread, stackTrace) -> {
+                String name = thread.getName();
+                if (allThreads || (allWorlds ? name.startsWith("WorldThread") : stalledThreads.contains(name))) {
+                    LOGGER.atSevere().log("Thread: %s (ID: %d):", name, thread.getId());
+                    for (StackTraceElement element : stackTrace) {
+                        LOGGER.atSevere().log("    at %s", element.toString());
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     private static void handleShutdownTimeout() throws InterruptedException {

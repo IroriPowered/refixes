@@ -14,9 +14,11 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 | --- | --- |
 | `MaxSections*`, `UnloadDistanceOffset` | `Mixins.Tuning.ChunkStreaming` |
 | `VanillaKeepSpawnLoaded` | `Mixins.Features.OriginRetention` |
+| `CubicVerticalRadius` | `Mixins.Tuning.CubicVerticalRadius` |
 | Per-search limits | `Mixins.Tuning.PathfindingLimits` |
 | Per-tick limits | `Mixins.Experimental.PathfindingBudget` |
 | `ShutdownSaveTimeoutSeconds` | `Mixins.Recovery.ShutdownSaveTimeout` |
+| `BackgroundSaveWaitSeconds` | `Mixins.Correctness.ChunkSaveConcurrency` |
 | `ExternalAuthFile` | `Mixins.Compatibility.ServerAuthManager` |
 
 | Key | Default | Description |
@@ -24,16 +26,23 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 | `MaxSectionsPerSecond` | `360` | Chunk sections per second for a remote player. |
 | `MaxSectionsPerSecondLan` | `1280` | Sections per second for a LAN player. |
 | `MaxSectionsPerSecondLocal` | `2560` | Sections per second for a local player. |
-| `MaxSectionsPerTick` | `40` | Sections per player per tick. |
+| `MaxSectionsPerTick` | `40` | Sections per player per tick for column storage. |
+| `MaxSectionsPerTickCubic` | `120` | Sections per player per tick in worlds whose storage loads each section on its own, such as RocksDB. |
 | `VanillaKeepSpawnLoaded` | `true` | Keeps column X 0, Z 0 and sections 0 to 9 loaded. |
 | `UnloadDistanceOffset` | `4` | Extra chunks beyond view radius for pending generation, not unloading. |
+| `CubicVerticalRadius` | `4` | Sections kept above and below the player in worlds that load single sections. A small part of the next layer is loaded ahead of movement. `0` or at least the view radius keeps the full sphere. |
 | `PathfindingMaxPathLength` | `200` | Nodes per NPC path. |
 | `PathfindingOpenNodesLimit` | `200` | Open nodes per search. |
 | `PathfindingTotalNodesLimit` | `900` | Discovered nodes per search. |
 | `PathfindingMaxNewSearchesPerTick` | `8` | New searches per world tick. |
 | `PathfindingMaxNodeExpansionsPerTick` | `600` | A* expansions per world tick. |
 | `ShutdownSaveTimeoutSeconds` | `10` | Shutdown save timeout in seconds. |
+| `BackgroundSaveWaitSeconds` | `5` | Minimum time between save starts for lighting, block tick and random tick changes to the same section. |
 | `ExternalAuthFile` | `""` | Existing JSON file for refreshed external session tokens, relative to the server folder. |
+
+**Upgrading `ChunkStreaming`.** If `MaxSectionsPerTickCubic` is missing, a `MaxSectionsPerTick` value other than the old default `40` also applies to cubic storage, including `0`. Set both limits explicitly to use different values. To keep a cap of `40` everywhere, set the cubic limit to `40` too.
+
+**`BackgroundSaveWaitSeconds`** trades crash recovery for fewer writes. Raising it from `5` to `15` reduced disk writes by 12% in three-minute flights at view radius 12 on Hytale 0.8.1 and 0.9.0-pre.1.1. It also left more recent grass spread unsaved after a crash. Player and plugin edits marked for a normal save bypass this delay. It is not a deadline for writes to reach disk.
 
 **`ExternalAuthFile`** is plain text with owner-only permissions and is not encrypted. Leave empty to write nothing.
 
@@ -43,6 +52,7 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 - Per-search limits use the NPC role's limits.
 - `PathfindingMaxNewSearchesPerTick` stops new searches except for exempt NPCs.
 - `PathfindingMaxNodeExpansionsPerTick` and `ShutdownSaveTimeoutSeconds` have no limit.
+- `BackgroundSaveWaitSeconds` removes the extra delay for background changes.
 
 **Pathfinding.** Per-search limits can only lower role limits. Defaults match Hytale's `MaxPathLength`, `MaxOpenNodes` and `MaxTotalNodes`.
 
@@ -64,6 +74,12 @@ Per-tick limits are soft. Searches cost the role's requested expansion limit eac
 Smaller positive byte limits rise to one asset part with a startup warning. Invalid values stop startup whenever early patches apply, even with this switch off.
 
 `0` disables the corresponding limit or check. A zero wait makes asset pack broadcasts count against limits. A player who stops reading can delay reloads for others by about the stall time.
+
+### QUIC congestion window
+
+`Early.QuicInitialCongestionWindowPackets` requires `Mixins.Tuning.QuicInitialCongestionWindow`. It sets quiche's initial congestion window, in packets, for every new QUIC connection. The default `0` keeps quiche's own value. The JVM option `-Drefixes.quic.initialCwndPackets=N` overrides the setting. An invalid value stops startup whenever early patches apply.
+
+When enabled, the server logs `QuicInitialCongestionWindowPackets=N` on first use. A larger window can speed up setup on high-latency links but sends a larger initial burst. Leave it at `0` unless you have tested your network.
 
 ## Unknown Block Cleaner
 
@@ -138,7 +154,7 @@ With `StepWithoutPlayers` off, NPCs in empty worlds freeze immediately regardles
 
 Falling TPS shrinks the ticking radius from `MaxRadius` toward `MinRadius`. Distant blocks and NPCs stop ticking until TPS recovers. A hot radius set by another plugin becomes the new upper limit.
 
-With `MemoryGuardEnabled`, memory pressure lowers `MaxViewRadius` and lifts it back after recovery. A value set by `/maxviewradius` or another plugin becomes the new baseline. At every startup, `mods/IroriPowered_Refixes/viewradius-restore` restores `MaxViewRadius` and is deleted.
+With `MemoryGuardEnabled`, memory pressure lowers `MaxViewRadius` and lifts it back after recovery. Entity tracking and the clients follow each change, as with `/maxviewradius`. A value set by `/maxviewradius` or another plugin becomes the new baseline. After a restart, `mods/IroriPowered_Refixes/viewradius-restore` restores the baseline only if the saved server radius still matches a reduction made by the guard. If you see a warning about an older restore file, check `MaxViewRadius` in the server config.
 
 Both work without Hyinit. With `Mixins.Compatibility.PlayerRadius` and `Mixins.Compatibility.ServerViewRadius`, Refixes sees every write by another source. Without them, it compares the current value with the value it last set. A write that sets that same value goes unnoticed, so Refixes may change it later.
 
@@ -158,7 +174,7 @@ Both work without Hyinit. With `Mixins.Compatibility.PlayerRadius` and `Mixins.C
 
 ### Idle Player Handler
 
-Walking or turning the camera resets the timer. On wake, Refixes restores only the radii nobody else changed while the player was idle. A view radius set by `/player viewradius set` or the client stays.
+Walking or turning the camera resets the timer. An idle player tracks entities only within the idle view radius. On wake, Refixes restores only the radii nobody else changed while the player was idle. A view radius set by `/player viewradius set` or the client stays.
 
 It works without Hyinit. With `Mixins.Compatibility.PlayerRadius`, Refixes sees every write by another source. Without it, Refixes compares the current value with the idle value it set. A write that sets that same value goes unnoticed, so Refixes restores over it on wake.
 

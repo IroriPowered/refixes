@@ -112,7 +112,7 @@ public final class TargetFingerprintRegression {
 
     private static void verifySwitches() throws Exception {
         Method skipped = method("skippedSwitches", JsonObject.class, Set.class, Map.class, boolean.class);
-        Method selection = method("selection", JsonObject.class, Set.class, Set.class);
+        Method selection = method("selection", JsonObject.class, Set.class, Set.class, Set.class);
         Class<?> toggleType = Class.forName(PLUGIN.getName() + "$MixinToggle");
         Method path = method("path", toggleType);
         Method enabled = method("toggleEnabled", JsonObject.class, toggleType);
@@ -120,6 +120,9 @@ public final class TargetFingerprintRegression {
         Method toggle = method("toggle", String.class);
         List<?> toggles = (List<?>) field("TOGGLES").get(null);
         JsonObject config = new JsonObject();
+        Set<?> noInterval = (Set<?>) selection.invoke(null, config, Set.of(), Set.of(), Set.of("MixinSavableSaveInterval"));
+        require(noInterval.contains("MixinBlockSectionSaveMarks") && !noInterval.contains("MixinRandomTickSaveScope"),
+                "unavailable save interval should suppress random tick scope, not block change marks");
         Map<?, ?> always = (Map<?, ?>) skipped.invoke(null, config, Set.of(), Map.of(), false);
         Set<String> defaultWorldData = new HashSet<>();
         Set<String> defaultDestructive = new HashSet<>();
@@ -144,7 +147,7 @@ public final class TargetFingerprintRegression {
                 null, config, Set.of(), Map.of("MixinQuicConnectionAccess", List.of("changed")), false);
         require(extra(partial, always).equals(Set.of("Mixins.Correctness.QuicCloseRetention")),
                 "one changed mixin must skip exactly its switch: " + partial);
-        Set<?> selected = (Set<?>) selection.invoke(null, config, Set.of(), partial.keySet());
+        Set<?> selected = (Set<?>) selection.invoke(null, config, Set.of(), partial.keySet(), Set.of());
         for (String mixin : List.of("MixinQuicChannelClose", "MixinQuicConnectionAccess", "MixinQuicTimeoutAccess"))
             require(!selected.contains(mixin), "a skipped switch must leave out all of its mixins: " + mixin);
         require(selected.contains("MixinMountPlugin"), "an unchanged switch must stay applied");
@@ -155,15 +158,29 @@ public final class TargetFingerprintRegression {
                 (Map<?, ?>) skipped.invoke(null, config, Set.of(), Map.of("MixinSetupConfigPacing", List.of("changed")), false);
         require(extra(pacing, always).equals(Set.of("Mixins.Correctness.OutgoingQueueLimits")),
                 "changed setup pacing code must skip the queue limits as one switch: " + pacing);
-        Set<?> unpaced = (Set<?>) selection.invoke(null, config, Set.of(), pacing.keySet());
+        Set<?> unpaced = (Set<?>) selection.invoke(null, config, Set.of(), pacing.keySet(), Set.of());
         for (String mixin : List.of("MixinQuicheChannel", "MixinNettyChannelConnection", "MixinSetupAssetPacing"))
             require(!unpaced.contains(mixin), "queue limits must never apply without setup pacing: " + mixin);
+
+        JsonObject windowOnly = JsonParser.parseString("""
+                {"Mixins":{"Correctness":{"OutgoingQueueLimits":false},"Tuning":{"QuicInitialCongestionWindow":true}}}
+                """).getAsJsonObject();
+        Set<?> window = (Set<?>) selection.invoke(null, windowOnly, Set.of(), Set.of(), Set.of());
+        require(window.contains("MixinQuicheListenerCongestionWindow") && window.contains("MixinQuicheNativeAccess")
+                        && !window.contains("MixinQuicheChannel"),
+                "the congestion window must be able to set the native config without enabling queue limits");
+        Map<?, ?> nativeChange = (Map<?, ?>) skipped.invoke(null, windowOnly, Set.of(),
+                Map.of("MixinQuicheNativeAccess", List.of("changed")), true);
+        Set<?> withoutLookup = (Set<?>) selection.invoke(null, windowOnly, Set.of(), nativeChange.keySet(), Set.of());
+        require(!withoutLookup.contains("MixinQuicheListenerCongestionWindow")
+                        && !withoutLookup.contains("MixinQuicheNativeAccess"),
+                "do not invoke an unavailable native config accessor on a newer server");
 
         Set<String> noRuntime = Set.of();
         Map<?, ?> base = (Map<?, ?>) skipped.invoke(null, config, noRuntime, Map.of(), false);
         require(base.containsKey("Mixins.Correctness.WorldOwnership"),
                 "world ownership must be skipped on another version: " + base.keySet());
-        selected = (Set<?>) selection.invoke(null, config, noRuntime, base.keySet());
+        selected = (Set<?>) selection.invoke(null, config, noRuntime, base.keySet(), Set.of());
         Set<Object> kept = new HashSet<>();
         for (Object entry : toggles) {
             if (!(boolean) enabled.invoke(null, config, entry) || base.containsKey(path.invoke(null, entry))) continue;
@@ -184,7 +201,7 @@ public final class TargetFingerprintRegression {
                 skipped.invoke(null, config, Set.of(), Map.of("MixinTickingThreadRunAccess", List.of("changed")), false);
         require(extra(shared, always).equals(Set.of("Mixins.Correctness.TickingThreadStart")),
                 "a changed shared accessor must skip every switch that uses it: " + shared);
-        selected = (Set<?>) selection.invoke(null, config, Set.of(), shared.keySet());
+        selected = (Set<?>) selection.invoke(null, config, Set.of(), shared.keySet(), Set.of());
         require(!selected.contains("MixinTickingThreadRunAccess"), "a changed shared accessor must be left out");
 
         JsonObject recovery = new JsonObject();
@@ -200,7 +217,7 @@ public final class TargetFingerprintRegression {
         Map<?, ?> sameMinor = (Map<?, ?>) skipped.invoke(null, config, noRuntime, Map.of(), true);
         require(extra(sameMinor, Map.of()).equals(defaultDestructive),
                 "on the same minor version only destructive world data switches may be skipped: " + sameMinor);
-        selected = (Set<?>) selection.invoke(null, config, noRuntime, sameMinor.keySet());
+        selected = (Set<?>) selection.invoke(null, config, noRuntime, sameMinor.keySet(), Set.of());
         for (String additive : defaultWorldData) {
             if (defaultDestructive.contains(additive)) continue;
             for (Object mixin : (Set<?>) toggleMixins.invoke(null, toggle.invoke(null, additive), noRuntime))

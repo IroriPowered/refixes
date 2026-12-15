@@ -26,7 +26,6 @@ public abstract class MixinConfig<T> implements PluginConfigWrites.Access {
     @Unique
     private final Object refixes$loadLock = new Object();
 
-    // Mirrors loadingConfig for the lock-free get(). Written under refixes$loadLock, after config on success.
     @Unique
     private volatile CompletableFuture<T> refixes$pending;
 
@@ -52,7 +51,6 @@ public abstract class MixinConfig<T> implements PluginConfigWrites.Access {
                 refixes$loadFailed = false;
             }
             CompletableFuture<T> result = original.call();
-            // Also publishes a config set without a pending load, such as the default for a missing file.
             refixes$pending = loadingConfig;
             return result;
         }

@@ -23,12 +23,15 @@ public final class EarlyOptions {
 
     private static volatile MixinSelection selection = new MixinSelection(null, Set.of());
     private static volatile OutgoingQueueLimits outgoingQueueLimits;
+    private static volatile long quicInitialCongestionWindowPackets;
 
     public static final Value<Integer> MAX_SECTIONS_PER_SECOND = new Value<>(360);
     public static final Value<Integer> MAX_SECTIONS_PER_SECOND_LAN = new Value<>(1280);
     public static final Value<Integer> MAX_SECTIONS_PER_SECOND_LOCAL = new Value<>(2560);
     public static final Value<Integer> MAX_SECTIONS_PER_TICK = new Value<>(40);
+    public static final Value<Integer> MAX_SECTIONS_PER_TICK_CUBIC = new Value<>(120);
     public static final Value<Integer> CHUNK_UNLOAD_OFFSET = new Value<>(4);
+    public static final Value<Integer> CUBIC_VERTICAL_RADIUS = new Value<>(4);
     public static final Value<Boolean> VANILLA_KEEP_SPAWN_LOADED = new Value<>(true);
 
     /* Shared Instances */
@@ -44,12 +47,21 @@ public final class EarlyOptions {
     public static final Value<Integer> PATHFINDING_MAX_NEW_SEARCHES_PER_TICK = new Value<>(8);
     public static final Value<Integer> PATHFINDING_MAX_NODE_EXPANSIONS_PER_TICK = new Value<>(600);
     public static final Value<Integer> SHUTDOWN_SAVE_TIMEOUT_SECONDS = new Value<>(10);
+    public static final Value<Integer> BACKGROUND_SAVE_WAIT_SECONDS = new Value<>(5);
     public static final Value<String> EXTERNAL_AUTH_FILE = new Value<>("");
 
     private EarlyOptions() {}
 
     static synchronized void initializeOutgoingQueueLimits(JsonObject config) {
         if (outgoingQueueLimits == null) outgoingQueueLimits = OutgoingQueueLimits.fromConfig(config);
+    }
+
+    static void setQuicInitialCongestionWindowPackets(long packets) {
+        quicInitialCongestionWindowPackets = packets;
+    }
+
+    public static long quicInitialCongestionWindowPackets() {
+        return quicInitialCongestionWindowPackets;
     }
 
     public static OutgoingQueueLimits outgoingQueueLimits() {

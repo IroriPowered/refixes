@@ -16,7 +16,6 @@ import org.spongepowered.asm.mixin.Shadow;
 @IfHytale("<0.9.0-0")
 @Mixin(FluidSection.class)
 public abstract class MixinFluidSectionSerializeLock {
-
     @Shadow
     @Final
     private StampedLock lock;
@@ -27,10 +26,6 @@ public abstract class MixinFluidSectionSerializeLock {
     @Shadow
     private byte[] levelData;
 
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 body of FluidSection.serialize: the buffer is sized under the read lock.
-     */
     @Overwrite
     private byte[] serialize(ExtraInfo extraInfo) {
         long stamp = lock.readLock();

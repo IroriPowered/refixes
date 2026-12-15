@@ -4,7 +4,6 @@ import static local.hyinit.verify.RegressionRunner.require;
 
 import cc.irori.hyinit.shared.HyinitDiagnostics;
 import cc.irori.refixes.version.HytaleLine;
-import cc.irori.refixes.version.HytaleVersions;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashSet;
@@ -18,7 +17,6 @@ import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 
 public final class VersionTableRegression {
-
     private static final String IF_HYTALE = "Lcc/irori/hyinit/api/IfHytale;";
     private static final HytaleLine V08 = HytaleLine.V08;
     private static final HytaleLine V09 = HytaleLine.V09;
@@ -36,7 +34,6 @@ public final class VersionTableRegression {
             new Row(RELEASE + ".1", null, V08, RefixesMixinPlugin.Gate.DISABLED),
             new Row(NEXT_RELEASE, V08, V08, RefixesMixinPlugin.Gate.UNCHANGED),
             new Row("0.8.1-pre.1", null, V08, RefixesMixinPlugin.Gate.DISABLED),
-            // A pre-release before the first shipped hotfix must not use a release fingerprint as proof of support.
             new Row(olderPre(), V09, V09, RefixesMixinPlugin.Gate.DISABLED),
             new Row(PRE, V09, V09, RefixesMixinPlugin.Gate.ALL),
             new Row(PRE + ".1", V09, V09, RefixesMixinPlugin.Gate.ALL),

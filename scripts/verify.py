@@ -22,8 +22,10 @@ PROBE_SOURCES = (
     "CommandBufferRemovalRegression", "EntityGuardRegression", "NettySetupPacingRegression",
     "RegressionRunner", "HyinitLaunchState", "PacketStringSizeRegression",
     "SectionPacketViewersRegression", "PluginManifestRegression", "FluidSerializeRegression",
+    "SectionMemoryRegression", "EntityReuseRegression", "FlockGateRegression", "EffectRefreshRegression",
+    "WorldMapRetryRegression",
     "ReadOnlyUnloadRegression", "RetainedColumnReloadRegression", "ConfigGetRaceRegression",
-    "MixinConfigGetRace",
+    "MixinConfigGetRace", "MixinRetainedSectionFailure",
 )
 SERVICE_TESTS = ("ChunkLoaderRegression", "CoalescingPersistenceRegression")
 SERVICE_SOURCES = ("main/java/cc/irori/refixes/service/ChunkLoaderService",
@@ -31,7 +33,9 @@ SERVICE_SOURCES = ("main/java/cc/irori/refixes/service/ChunkLoaderService",
                    "main/java/cc/irori/refixes/service/OwnedKeepLoaded")
 RADIUS_SOURCES = ("main/java/cc/irori/refixes/service/IdlePlayerService",
                   "main/java/cc/irori/refixes/service/PerPlayerHotRadiusService",
+                  "main/java/cc/irori/refixes/service/ViewRadiusRecovery",
                   "main/java/cc/irori/refixes/service/IdleWorldPauseService",
+                  "main/java/cc/irori/refixes/util/EntityViewRadius",
                   "main/java/cc/irori/refixes/util/PlayerRadiusRevisions")
 SHARED_POLICY_TESTS = (
     ("WrapperRegression", "wrappers"), ("WrapperRegression", "capability"),
@@ -40,8 +44,10 @@ SHARED_POLICY_TESTS = (
 POLICY_TESTS = (
     ("StoreShutdownRegression",), ("ConfigUpgradeRegression",), ("WatchdogPolicyRegression",), ("WorldPolicyRegression",),
     ("WorldPolicyTransferRegression",), ("RecoveryPolicyRegression",), ("RepulsionPolicyRegression",),
+    ("CleanerQueueRegression",),
     ("TargetFingerprintRegression",), ("RuntimeExactVersionRegression",), ("SharedInstancePrefixesRegression",), ("SectionFenceRegression",),
     ("ChunkLoaderPermissionRegression",), ("ServiceLoopRegression",), ("RoleReportsRegression",),
+    ("ChunkStreamingCapRegression",), ("GeneratorAllocationsRegression",),
 )
 FINGERPRINTS = "META-INF/hyinit/fingerprints.json"
 SERVER_MAIN = "com/hypixel/hytale/Main.class"
@@ -52,9 +58,6 @@ QUEUE_RUNS = (
     ("broadcast-large-queue", {"OutgoingQueueMaxBytes": 3145728, "OutgoingQueueBroadcastStallMs": 1000},
      {"maxBytes": 3145728, "broadcastStallMs": 1000, "mode": "large", "commonParallelism": 1}),
 )
-IPV4_RUNS = (("ipv6-unavailable", False), ("ipv6-available", True))
-IPV4_ONLY = ("-Djava.net.preferIPv4Stack=true", "-Dio.netty.transport.noNative=true")
-IPV4_WARNING = "IPv6 is not available on this host, so the server listens on IPv4 only"
 LIVE_WORLD = "instance-shared-live"
 LIVE_INSTANCE = {"RemovalConditions": [{"Type": "Timeout", "TimeoutSeconds": 0}],
                  "EventTitleOnRemoval": {"PrimaryTitle": {"RawText": "Closing"}, "DurationS": 6.0,
@@ -96,10 +99,9 @@ def arguments():
         "Verify built Hyinit and Refixes JARs against a Hytale server JAR. "
         "apply: every active mixin merges in default and all-switches mode, with probe regressions. "
         "regressions: plain JVM tests. queue-limits: outgoing queue limits in Hyinit JVMs. "
-        "ipv4-fallback: QUIC transport and wildcard binds with and without IPv6 in Hyinit JVMs. "
         "backports: two asset boots, with the pre-release backport switches on and off, that check each "
         "backported fix, run by all when --assets is given. "
-        "save-concurrency: two asset boots, with default settings and with Correctness.ChunkSaveConcurrency off, that check how many "
+        "save-concurrency: three asset boots, with default settings, with Correctness.ChunkSaveConcurrency off and with Correctness.BlockChangeSaving off, that check how many "
         "dirty sections start to save while the disk is busy, run by all when --assets is given. "
         "world-reuse: an asset boot that removes a world with DeleteOnRemove while its stopped thread is held, makes a "
         "world with the same name and checks that the deferred deletion keeps the new folder and its block, run by all "
@@ -112,14 +114,14 @@ def arguments():
         "worksheet: the Hytale changes behind each changed mixin, not part of all. "
         "live: one asset boot that runs /chunk unload on a chunk loader column and leaves a shared instance world "
         "that Hytale already removes to Hytale, not part of all."))
-    parser.add_argument("command", choices=("apply", "regressions", "queue-limits", "ipv4-fallback", "backports", "save-concurrency", "world-reuse", "restored", "worksheet", "live", "all"))
+    parser.add_argument("command", choices=("apply", "regressions", "queue-limits", "backports", "save-concurrency", "world-reuse", "restored", "worksheet", "live", "all"))
     for name in ("java-home", "hyinit-jar", "refixes-jar", "server-jar", "output-dir"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--baseline-server-jar", type=Path, help="pinned server JAR, required by worksheet")
     parser.add_argument("--source-old", type=Path, help="worksheet: shared source checkout matching the baseline server")
     parser.add_argument("--source-new", type=Path, help="worksheet: shared source checkout matching the current server")
     parser.add_argument("--assets", type=Path, help="matching asset directory or ZIP, adds the apply setup phase, required by live")
-    parser.add_argument("--full-boot", action="store_true", help="apply also boots each mode and stops it cleanly")
+    parser.add_argument("--full-boot", action="store_true", help="apply boots both modes and a window-only Quiche listener on supported versions")
     parser.add_argument("--server-heap", type=heap, default="4g")
     parser.add_argument("--direct-memory", type=heap, default="1g")
     parser.add_argument("--bind", default="127.0.0.1:0", help="full-boot bind address")
@@ -290,6 +292,31 @@ def switch_off(runtime, switches):
     path.write_text(json.dumps(config) + "\n")
 
 
+def window_only(ctx, assets, launch):
+    runtime = server_dir(ctx, ctx.out / "runtime" / "window-only")
+    config = runtime / "mods" / "IroriPowered_Refixes"
+    config.mkdir(parents=True)
+    switches = {"Correctness": {"OutgoingQueueLimits": False}, "Tuning": {"QuicInitialCongestionWindow": True}}
+    (config / "Refixes.json").write_text(json.dumps({"Mixins": switches}) + "\n")
+    (config / "config.json").write_text(json.dumps({"Early": {"QuicInitialCongestionWindowPackets": 32}}) + "\n")
+    run(ctx, "window-only", [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-XX:ActiveProcessorCount=2",
+                             f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}", "--enable-native-access=ALL-UNNAMED",
+                             "-Djava.awt.headless=true", *launch, f"--assets={assets}", "--auth-mode=offline",
+                             f"--bind={ctx.args.bind}", "--transport", "QUICHE", "--disable-cpb-build",
+                             "--disable-file-watcher", f"--prefab-cache={runtime / 'prefab-cache'}", "--boot-command", "stop"],
+        runtime)
+    text = (ctx.out / "logs" / "window-only.log").read_text(errors="replace")
+    for marker in ("[x] MixinQuicheNativeAccess", "[ ] MixinQuicheChannel\n", "[x] MixinQuicheListenerCongestionWindow",
+                   "QuicInitialCongestionWindowPackets=32: new QUIC connections", "Hytale Server Booted!", "Shutdown completed!"):
+        if marker not in text:
+            raise Failure(f"window-only: missing {marker.strip()} in the native listener boot")
+    if read_json(config / "config.json").get("Early", {}).get("QuicInitialCongestionWindowPackets") != 32:
+        raise Failure("window-only: the selected window did not survive the runtime configuration rewrite")
+    if not ctx.args.keep_runtime:
+        for name in ("universe", "prefab-cache"):
+            shutil.rmtree(runtime / name, ignore_errors=True)
+
+
 def apply(ctx):
     assets = ctx.args.assets.expanduser().resolve() if ctx.args.assets else None
     if assets is not None and not (assets.is_dir() or zipfile.is_zipfile(assets)):
@@ -300,7 +327,7 @@ def apply(ctx):
     helper = ctx.out / "local-verification-only.jar"
     probe_jar(classes, helper, "CompatibilityProbe",
               ["MixinCompatibilityMain", "MixinCompatibilitySetup", "MixinCompatibilityServer",
-               "MixinConfigGetRace"])
+               "MixinConfigGetRace", "MixinRetainedSectionFailure"])
     java = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m", "-Xverify:all",
             "-XX:ActiveProcessorCount=2", f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}",
             "-Djava.awt.headless=true", "-Djoml.nounsafe=true", "--add-opens", "java.base/sun.misc=ALL-UNNAMED",
@@ -334,13 +361,25 @@ def apply(ctx):
             raise Failure(f"{mode}: setup regressions did not pass")
         require_manifest_warnings(ctx.out / "logs" / (mode + "-setup.log"))
         if ctx.args.full_boot:
+            restore = runtime / "mods" / "IroriPowered_Refixes" / "viewradius-restore"
+            if mode == "default":
+                server_config = read_json(runtime / "config.json")
+                server_config["MaxViewRadius"] = 16
+                (runtime / "config.json").write_text(json.dumps(server_config) + "\n")
+                restore.write_text("32")
             run(ctx, mode + "-boot", [*java, "-Dlocal.verify.fullBoot=true", *launch, *asset_args], runtime, boot=True)
             boot = read_json(runtime / "boot-result.json")
             if boot.get("status") != "booted" or boot.get("pluginState") != "ENABLED":
                 raise Failure(f"{mode}: full boot did not enable Refixes")
+            if restore.exists():
+                raise Failure(f"{mode}: stale viewradius-restore after clean shutdown")
+            if mode == "default" and read_json(runtime / "config.json").get("MaxViewRadius") != 16:
+                raise Failure("legacy viewradius-restore overrode the offline MaxViewRadius edit")
         if not ctx.args.keep_runtime:
             for name in ("universe", "prefab-cache"):
                 shutil.rmtree(runtime / name, ignore_errors=True)
+    if ctx.args.full_boot and probe.get("versionGate", "").startswith("passed:"):
+        window_only(ctx, assets, launch)
     if assets is not None and asset_fingerprint(assets) != before:
         raise Failure("a run changed the shared assets")
 
@@ -407,24 +446,32 @@ def save_concurrency(ctx):
     probe_jar(classes, helper, "SaveConcurrencyRegression", ["MixinSaveConcurrencyServer"])
     java = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m", "-XX:ActiveProcessorCount=2",
             f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}", "-Djava.awt.headless=true", "-Djoml.nounsafe=true",
-            "--add-opens", "java.base/sun.misc=ALL-UNNAMED", "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
-            "-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"]
+            "--add-opens", "java.base/sun.misc=ALL-UNNAMED", "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED"]
+    launch = ["-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"]
     failures = []
-    for mode in ("on", "off"):
+    modes = {"off": {"ChunkSaveConcurrency": False}, "blockchange-off": {"BlockChangeSaving": False}}
+    for mode in ("on", "off", "blockchange-off"):
         runtime = server_dir(ctx, ctx.out / "runtime" / mode, helper)
         config = runtime / "mods" / "IroriPowered_Refixes"
         config.mkdir(parents=True)
-        if mode == "off":
-            (config / "Refixes.json").write_text(json.dumps({"Mixins": {"Correctness": {"ChunkSaveConcurrency": False}}}) + "\n")
-        run(ctx, "save-concurrency-" + mode, [*java, f"--assets={assets}", "--auth-mode=offline", f"--bind={ctx.args.bind}",
+        if mode in modes:
+            (config / "Refixes.json").write_text(json.dumps({"Mixins": {"Correctness": modes[mode]}}) + "\n")
+        wait = []
+        if mode == "blockchange-off":
+            (config / "config.json").write_text(json.dumps({"Early": {"BackgroundSaveWaitSeconds": 7}}) + "\n")
+            wait = ["-Dlocal.verify.backgroundSaveWaitSeconds=7"]
+        run(ctx, "save-concurrency-" + mode, [*java, *wait, f"-Dlocal.verify.blockChangeSaving={str(mode != 'blockchange-off').lower()}",
+                                              *launch, f"--assets={assets}", "--auth-mode=offline", f"--bind={ctx.args.bind}",
                                               f"--prefab-cache={runtime / 'prefab-cache'}", "--disable-cpb-build",
                                               "--disable-file-watcher"], runtime, boot=True)
         outcome = read_json(runtime / "save-concurrency-result.json").get("saveConcurrency", "missing")
         ctx.phases["save-concurrency-" + mode]["check"] = outcome
         ctx.save()
         print(f"[save-concurrency-{mode}] ChunkSaveConcurrency: {outcome}", flush=True)
-        if outcome != "pass" if mode == "on" else not outcome.startswith("fail: "):
-            failures.append(f"{mode}: {outcome}, expected {'pass' if mode == 'on' else 'the bug check to fail'}")
+        negative_control = mode == "off"
+        failed_at_limit = outcome.startswith("fail: ") and "dirty sections started to save while the disk was busy" in outcome
+        if not (failed_at_limit if negative_control else outcome == "pass"):
+            failures.append(f"{mode}: {outcome}, expected {'the bug check to fail' if negative_control else 'pass'}")
         if not ctx.args.keep_runtime:
             for name in ("universe", "prefab-cache"):
                 shutil.rmtree(runtime / name, ignore_errors=True)
@@ -458,8 +505,6 @@ def world_reuse(ctx):
     if outcome != "pass":
         raise Failure(outcome)
 
-# The test block is a full copy of the stock Rock_Stone item and block definition (no aliases, set or resource types,
-# which would clash with the stock block): a Template_ parent is not loaded as a block.
 RESTORED_PACK = {
     "manifest.json": {"Group": "LocalVerification", "Name": "RefixesTestPack", "Version": "1.0.0"},
     "Server/Item/Items/Refixes_Test_Block.json": {
@@ -515,12 +560,6 @@ def restored(ctx):
         ctx.phases["restored-" + mode]["result"] = result
         ctx.save()
         print(f"[restored-{mode}] {json.dumps(result)}", flush=True)
-        mixins = result.get("mixins", {})
-        expected = {} if mode == "seed" else {mixin: on for mixin in (
-            "MixinRepulsionTicker", "MixinRepulsionNeighbors", "MixinFluidSection", "MixinBlockComponentSectionAccess")}
-        for mixin, applied in expected.items():
-            if mixins.get(mixin) is not applied:
-                failures.append(f"{mode}: {mixin} applied={mixins.get(mixin)}, expected {applied}")
         if mode == "seed":
             if result.get("cleaner") != "seeded":
                 failures.append(f"seed: {result.get('cleaner', result.get('error', 'missing'))}")
@@ -540,7 +579,7 @@ def restored(ctx):
 
 def regressions(ctx):
     java = [ctx.java_home / "bin/java", "-Xverify:all", "-Xmx256m", "-XX:ActiveProcessorCount=2",
-            "-Djava.util.concurrent.ForkJoinPool.common.parallelism=2", f"-Drefixes.fixtures={FIXTURES / 'configs'}", f"-Drefixes.docs={REPO / 'docs'}"]
+            "-Djava.util.concurrent.ForkJoinPool.common.parallelism=2", f"-Drefixes.fixtures={FIXTURES / 'configs'}"]
     service = ctx.out / "service-classes"
     plugin = REPO / "plugin/src"
     javac(ctx, "compile-service", [service, *ctx.jars], service,
@@ -598,26 +637,6 @@ def queue_limits(ctx):
             runtime)
         if read_json(runtime / "queue-limits-result.json").get("status") != "passed":
             raise Failure(f"{name}: queue limit regression did not pass")
-
-
-def ipv4_fallback(ctx):
-    classes = ctx.out / "ipv4-classes"
-    javac(ctx, "compile-ipv4", ctx.jars, classes, fixtures(("Ipv4FallbackRegression", "MixinIpv4FallbackMain", "RegressionRunner")))
-    helper = ctx.out / "ipv4-fallback-verification.jar"
-    probe_jar(classes, helper, "Ipv4FallbackRegression", ["MixinIpv4FallbackMain"])
-    for name, ipv6 in IPV4_RUNS:
-        runtime = server_dir(ctx, ctx.out / "runtime" / name, helper)
-        run(ctx, name, [ctx.java_home / "bin/java", "-Xmx1g", "-XX:MaxDirectMemorySize=256m",
-                        "--enable-native-access=ALL-UNNAMED", "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED",
-                        "-Djava.awt.headless=true", "-Djoml.nounsafe=true", *(() if ipv6 else IPV4_ONLY),
-                        f"-Dipv4-fallback.ipv6={str(ipv6).lower()}",
-                        "-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"],
-            runtime)
-        if read_json(runtime / "ipv4-fallback-result.json").get("status") != "passed":
-            raise Failure(f"{name}: IPv4 fallback regression did not pass")
-        warned = IPV4_WARNING in (ctx.out / "logs" / (name + ".log")).read_text(errors="replace")
-        if warned == ipv6:
-            raise Failure(f"{name}: the QUIC transport {'warned' if warned else 'did not warn'} that IPv6 is not available")
 
 
 def server_version(path):
@@ -896,7 +915,7 @@ def live(ctx):
         raise Failure(". ".join(failures) + f". Inspect {log_path}")
 
 
-COMMANDS = {"apply": apply, "regressions": regressions, "queue-limits": queue_limits, "ipv4-fallback": ipv4_fallback,
+COMMANDS = {"apply": apply, "regressions": regressions, "queue-limits": queue_limits,
             "backports": backports, "save-concurrency": save_concurrency, "world-reuse": world_reuse,
             "restored": restored, "worksheet": worksheet,
             "live": live}

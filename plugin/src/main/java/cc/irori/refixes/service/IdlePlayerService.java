@@ -1,28 +1,25 @@
 package cc.irori.refixes.service;
 
 import cc.irori.refixes.config.impl.IdlePlayerHandlerConfig;
-import cc.irori.refixes.early.util.RefixesScheduler;
 import cc.irori.refixes.jfr.RefixesEvents;
+import cc.irori.refixes.util.EntityViewRadius;
 import cc.irori.refixes.util.Logs;
 import cc.irori.refixes.util.PlayerRadiusRevisions;
 import cc.irori.refixes.util.ServiceLoop;
 import com.hypixel.hytale.component.Ref;
-import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.logger.HytaleLogger;
 import com.hypixel.hytale.math.vector.Rotation3f;
+import com.hypixel.hytale.server.core.HytaleServer;
 import com.hypixel.hytale.server.core.entity.entities.Player;
 import com.hypixel.hytale.server.core.modules.entity.player.ChunkTracker;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 import org.joml.Vector3d;
 
@@ -31,7 +28,6 @@ import org.joml.Vector3d;
  * radius to save chunk loading resources. Restores settings when they move.
  */
 public class IdlePlayerService {
-
     private static final HytaleLogger LOGGER = Logs.logger();
     private static final LongAdder APPLIED = RefixesEvents.counter("IdlePlayer applied");
     private static final LongAdder RESTORED = RefixesEvents.counter("IdlePlayer restored");
@@ -47,6 +43,7 @@ public class IdlePlayerService {
         if (registered) {
             return;
         }
+        if (task != null) task.cancel();
         registered = true;
         int intervalSec =
                 Math.max(5, IdlePlayerHandlerConfig.get().getValue(IdlePlayerHandlerConfig.CHECK_INTERVAL_SECONDS));
@@ -72,19 +69,27 @@ public class IdlePlayerService {
             }
             idleGauge = null;
         }
-        Set<UUID> onlineUuids = new HashSet<>();
-        for (PlayerRef playerRef : Universe.get().getPlayers()) {
-            if (playerRef == null) {
-                continue;
-            }
-            UUID uuid = playerRef.getUuid();
-            onlineUuids.add(uuid);
-            PlayerIdleState state = playerStates.get(uuid);
-            if (state != null) {
-                restorePlayerSettings(playerRef, state);
+        restoreOnStop();
+        if (!playerStates.isEmpty() && !HytaleServer.get().isShuttingDown()) {
+            task = ServiceLoop.schedule("Idle player restore", this::restoreOnStop, null, 1000, 1000);
+        }
+    }
+
+    private synchronized void restoreOnStop() {
+        if (registered) return;
+        for (PlayerIdleState state : playerStates.values()) {
+            PlayerRef player = state.player;
+            state.pendingApply = false;
+            if (!state.wasIdle || Universe.get().getPlayer(player.getUuid()) != player) {
+                playerStates.remove(player.getUuid(), state);
+            } else {
+                restorePlayerSettings(player, state);
             }
         }
-        playerStates.keySet().removeIf(uuid -> !onlineUuids.contains(uuid));
+        if (playerStates.isEmpty() && task != null) {
+            task.cancel();
+            task = null;
+        }
     }
 
     private synchronized void evaluatePlayers() {
@@ -97,28 +102,26 @@ public class IdlePlayerService {
         long timeoutMs = Math.max(30, cfg.getValue(IdlePlayerHandlerConfig.IDLE_TIMEOUT_SECONDS)) * 1000L;
         double movementThreshold = cfg.getValue(IdlePlayerHandlerConfig.MOVEMENT_THRESHOLD);
 
-        Set<UUID> onlineUuids = new HashSet<>();
         for (PlayerRef playerRef : Universe.get().getPlayers()) {
             if (playerRef == null) {
                 continue;
             }
             UUID uuid = playerRef.getUuid();
-            onlineUuids.add(uuid);
-            PlayerIdleState state = playerStates.computeIfAbsent(uuid, _u -> new PlayerIdleState());
+            PlayerIdleState state = playerStates.get(uuid);
+            if (state == null || state.player != playerRef) {
+                state = new PlayerIdleState(playerRef);
+                playerStates.put(uuid, state);
+            }
 
             Vector3d currentPos = playerRef.getTransform().getPosition();
             Rotation3f head = playerRef.getHeadRotation();
 
-            // Detect movement or a camera turn
-            boolean moved =
-                    state.lastPosition != null && hasPlayerMoved(state.lastPosition, currentPos, movementThreshold);
-            boolean looked = state.hasLook && hasPlayerLooked(state, head);
-            if (moved || looked) {
+            Ref<EntityStore> reference = playerRef.getReference();
+            if (reference != state.reference || state.moved(currentPos, head, movementThreshold)) {
+                state.reference = reference;
                 state.markActivity();
-                if (state.wasIdle) {
-                    restorePlayerSettings(playerRef, state);
-                }
             }
+            if (state.needsRestore) restorePlayerSettings(playerRef, state);
             if (state.lastPosition == null) {
                 state.lastPosition = new Vector3d(currentPos);
             } else {
@@ -134,13 +137,13 @@ public class IdlePlayerService {
         }
 
         // Clean up disconnected players
-        playerStates.keySet().removeIf(uuid -> !onlineUuids.contains(uuid));
+        playerStates.values().removeIf(state -> Universe.get().getPlayer(state.player.getUuid()) != state.player);
     }
 
     public int getIdleCount() {
         int idle = 0;
         for (PlayerIdleState state : playerStates.values()) {
-            if (state.wasIdle) {
+            if (state.wasIdle && Universe.get().getPlayer(state.player.getUuid()) == state.player) {
                 idle++;
             }
         }
@@ -148,35 +151,45 @@ public class IdlePlayerService {
     }
 
     public boolean isIdle(UUID uuid) {
-        PlayerIdleState state = playerStates.get(uuid);
-        return state != null && (state.wasIdle || state.pendingApply);
+        PlayerRef player = Universe.get().getPlayer(uuid);
+        return player != null && isIdle(player);
+    }
+
+    boolean isIdle(PlayerRef player) {
+        PlayerIdleState state = playerStates.get(player.getUuid());
+        return state != null && state.player == player && (state.wasIdle || state.pendingApply);
     }
 
     private void applyIdleSettings(PlayerRef playerRef, PlayerIdleState state, IdlePlayerHandlerConfig cfg) {
-        if (state.pendingApply) {
-            return;
-        }
-        World world = getPlayerWorld(playerRef);
-        if (world == null) {
-            return;
-        }
+        Ref<EntityStore> reference = state.reference;
+        if (reference == null || !reference.isValid()) return;
+        World world = reference.getStore().getExternalData().getWorld();
+        if (state.pendingApply && ++state.missedApplies < 2) return;
         state.pendingApply = true;
+        state.missedApplies = 0;
+        long activity = state.activity;
 
         try {
             world.execute(ServiceLoop.guard(task, () -> {
                 synchronized (IdlePlayerService.this) {
+                    if (!state.pendingApply || state.activity != activity) return;
+                    state.pendingApply = false;
+                    if (!registered || !cfg.getValue(IdlePlayerHandlerConfig.ENABLED) || !isCurrent(state, reference))
+                        return;
+                    if (state.moved(
+                            playerRef.getTransform().getPosition(),
+                            playerRef.getHeadRotation(),
+                            cfg.getValue(IdlePlayerHandlerConfig.MOVEMENT_THRESHOLD))) {
+                        state.markActivity();
+                        return;
+                    }
                     try {
-                        if (!registered
-                                || playerStates.get(playerRef.getUuid()) != state
-                                || getPlayerWorld(playerRef) != world) {
-                            return;
-                        }
                         ChunkTracker tracker = playerRef.getChunkTracker();
                         synchronized (tracker) {
                             int currentMinLoaded = tracker.getMinLoadedRadius();
 
                             if (cfg.getValue(IdlePlayerHandlerConfig.REDUCE_VIEW_RADIUS)) {
-                                Player player = getPlayerComponent(playerRef);
+                                Player player = reference.getStore().getComponent(reference, Player.getComponentType());
                                 if (player != null) {
                                     int currentView = player.getClientViewRadius();
                                     int idleView = Math.max(2, cfg.getValue(IdlePlayerHandlerConfig.IDLE_VIEW_RADIUS));
@@ -194,6 +207,7 @@ public class IdlePlayerService {
                                             state.appliedMinLoadedRadius = tracker.getMinLoadedRadius();
                                             state.appliedMinRevision = PlayerRadiusRevisions.min(tracker);
                                         }
+                                        EntityViewRadius.sync(playerRef, player);
                                     }
                                 }
                             }
@@ -224,16 +238,20 @@ public class IdlePlayerService {
                                     state.appliedMinRevision = PlayerRadiusRevisions.min(tracker);
                                 }
                             }
+                            state.wasIdle = true;
                         }
 
-                        state.wasIdle = true;
                         LOGGER.atInfo().log("Applied idle settings for player %s", playerRef.getUuid());
                         APPLIED.increment();
                     } catch (RuntimeException t) {
                         LOGGER.atWarning().withCause(t).log(
                                 "Failed to apply idle settings for player %s", playerRef.getUuid());
-                    } finally {
-                        state.pendingApply = false;
+                        if (state.savedViewRadius != null
+                                || state.savedHotRadius != null
+                                || state.savedMinLoadedRadius != null) {
+                            state.wasIdle = true;
+                            state.needsRestore = true;
+                        }
                     }
                 }
             }));
@@ -243,41 +261,33 @@ public class IdlePlayerService {
         }
     }
 
-    private synchronized void restorePlayerSettings(PlayerRef playerRef, PlayerIdleState state) {
-        if (state.pendingRestore) {
-            return;
-        }
-        World world = getPlayerWorld(playerRef);
-        if (world == null) {
-            retryRestore(playerRef, state);
-            return;
-        }
-        state.pendingRestore = true;
+    private void restorePlayerSettings(PlayerRef playerRef, PlayerIdleState state) {
+        state.needsRestore = true;
+        Ref<EntityStore> reference = playerRef.getReference();
+        if (reference == null || !reference.isValid()) return;
+        if (state.pendingRestore == reference && ++state.missedRestores < 2) return;
+        state.pendingRestore = reference;
+        state.missedRestores = 0;
+        World world = reference.getStore().getExternalData().getWorld();
 
         try {
             world.execute(ServiceLoop.guard(task, () -> {
                 synchronized (IdlePlayerService.this) {
-                    if (getPlayerWorld(playerRef) != world) {
-                        state.pendingRestore = false;
-                        restorePlayerSettings(playerRef, state);
-                        return;
-                    }
+                    if (state.pendingRestore != reference) return;
+                    state.pendingRestore = null;
+                    if (!state.needsRestore || !isCurrent(state, reference)) return;
                     try {
                         ChunkTracker tracker = playerRef.getChunkTracker();
                         synchronized (tracker) {
-                            int currentMinLoaded = tracker.getMinLoadedRadius();
-                            boolean restoreMinLoaded = state.savedMinLoadedRadius != null
-                                    && Objects.equals(state.appliedMinLoadedRadius, currentMinLoaded)
-                                    && state.appliedMinRevision == PlayerRadiusRevisions.min(tracker);
-
                             if (state.savedViewRadius != null) {
-                                Player player = getPlayerComponent(playerRef);
+                                Player player = reference.getStore().getComponent(reference, Player.getComponentType());
                                 if (player == null) {
                                     return;
                                 }
                                 if (Objects.equals(state.appliedViewRadius, player.getClientViewRadius())
                                         && state.appliedViewRevision == PlayerRadiusRevisions.view(tracker)) {
-                                    player.setClientViewRadius(state.savedViewRadius);
+                                    PlayerRadiusRevisions.restoreView(player, state.savedViewRadius);
+                                    EntityViewRadius.sync(playerRef, player);
                                 }
                                 state.savedViewRadius = null;
                                 state.appliedViewRadius = null;
@@ -293,7 +303,9 @@ public class IdlePlayerService {
                                 state.appliedHotRadius = null;
                             }
 
-                            if (restoreMinLoaded) {
+                            if (state.savedMinLoadedRadius != null
+                                    && Objects.equals(state.appliedMinLoadedRadius, tracker.getMinLoadedRadius())
+                                    && state.appliedMinRevision == PlayerRadiusRevisions.min(tracker)) {
                                 tracker.setMinLoadedRadius(state.savedMinLoadedRadius);
                             }
                             state.savedMinLoadedRadius = null;
@@ -301,6 +313,7 @@ public class IdlePlayerService {
                         }
 
                         state.wasIdle = false;
+                        state.needsRestore = false;
                         if (!registered) {
                             playerStates.remove(playerRef.getUuid(), state);
                         }
@@ -309,35 +322,27 @@ public class IdlePlayerService {
                     } catch (RuntimeException t) {
                         LOGGER.atWarning().withCause(t).log(
                                 "Failed to restore settings for player %s", playerRef.getUuid());
-                    } finally {
-                        state.pendingRestore = false;
                     }
                 }
             }));
         } catch (RuntimeException e) {
-            state.pendingRestore = false;
+            state.pendingRestore = null;
             LOGGER.atWarning().withCause(e).log(
                     "Failed to queue radius restoration for player %s", playerRef.getUuid());
         }
     }
 
-    private void retryRestore(PlayerRef playerRef, PlayerIdleState state) {
-        if (!state.wasIdle
-                || playerStates.get(playerRef.getUuid()) != state
-                || Universe.get().getPlayer(playerRef.getUuid()) != playerRef) {
-            return;
-        }
-        try {
-            RefixesScheduler.get().schedule(() -> restorePlayerSettings(playerRef, state), 1, TimeUnit.SECONDS);
-        } catch (RuntimeException e) {
-            LOGGER.atWarning().withCause(e).log(
-                    "Could not schedule the radius restore of idle player %s; it keeps the idle radii until it moves again",
-                    playerRef.getUuid());
-        }
+    private boolean isCurrent(PlayerIdleState state, Ref<EntityStore> reference) {
+        PlayerRef player = state.player;
+        return playerStates.get(player.getUuid()) == state
+                && Universe.get().getPlayer(player.getUuid()) == player
+                && player.getReference() == reference
+                && reference.isValid();
     }
 
     synchronized void restoreHotRadius(PlayerRef playerRef, int radius, int appliedRadius, long appliedRevision) {
         PlayerIdleState state = playerStates.get(playerRef.getUuid());
+        if (state != null && state.player != playerRef) state = null;
         ChunkTracker tracker = playerRef.getChunkTracker();
         synchronized (tracker) {
             int currentRadius = tracker.getMaxHotLoadedRadius();
@@ -367,27 +372,6 @@ public class IdlePlayerService {
         }
     }
 
-    private static World getPlayerWorld(PlayerRef playerRef) {
-        Ref<EntityStore> entityRef = playerRef.getReference();
-        if (entityRef == null || !entityRef.isValid()) {
-            return null;
-        }
-        Store<EntityStore> store = entityRef.getStore();
-        return store.getExternalData().getWorld();
-    }
-
-    private static Player getPlayerComponent(PlayerRef playerRef) {
-        try {
-            Ref<EntityStore> entityRef = playerRef.getReference();
-            if (entityRef == null || !entityRef.isValid()) {
-                return null;
-            }
-            return entityRef.getStore().getComponent(entityRef, Player.getComponentType());
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
     private static boolean hasPlayerMoved(Vector3d prev, Vector3d curr, double threshold) {
         double dx = prev.x() - curr.x();
         double dz = prev.z() - curr.z();
@@ -401,27 +385,46 @@ public class IdlePlayerService {
     }
 
     private static final class PlayerIdleState {
-        volatile long lastActivityMs = System.currentTimeMillis();
-        volatile Vector3d lastPosition;
-        volatile float lastPitch;
-        volatile float lastYaw;
-        volatile boolean hasLook;
+        final PlayerRef player;
+        Ref<EntityStore> reference;
+        long lastActivityMs = System.currentTimeMillis();
+        long activity;
+        Vector3d lastPosition;
+        float lastPitch;
+        float lastYaw;
+        boolean hasLook;
         volatile boolean wasIdle;
-        volatile Integer savedViewRadius;
-        volatile Integer savedHotRadius;
-        volatile Integer savedMinLoadedRadius;
-        volatile Integer appliedViewRadius;
-        volatile Integer appliedHotRadius;
-        volatile Integer appliedMinLoadedRadius;
-        volatile long savedHotRevision = -1;
-        volatile long appliedViewRevision = -1;
-        volatile long appliedHotRevision = -1;
-        volatile long appliedMinRevision = -1;
+        Integer savedViewRadius;
+        Integer savedHotRadius;
+        Integer savedMinLoadedRadius;
+        Integer appliedViewRadius;
+        Integer appliedHotRadius;
+        Integer appliedMinLoadedRadius;
+        long savedHotRevision = -1;
+        long appliedViewRevision = -1;
+        long appliedHotRevision = -1;
+        long appliedMinRevision = -1;
         volatile boolean pendingApply;
-        volatile boolean pendingRestore;
+        boolean needsRestore;
+        Ref<EntityStore> pendingRestore;
+        int missedApplies;
+        int missedRestores;
+
+        PlayerIdleState(PlayerRef player) {
+            this.player = player;
+            reference = player.getReference();
+        }
+
+        boolean moved(Vector3d position, Rotation3f head, double threshold) {
+            return (lastPosition != null && hasPlayerMoved(lastPosition, position, threshold))
+                    || (hasLook && hasPlayerLooked(this, head));
+        }
 
         void markActivity() {
             this.lastActivityMs = System.currentTimeMillis();
+            activity++;
+            pendingApply = false;
+            if (wasIdle) needsRestore = true;
         }
     }
 }

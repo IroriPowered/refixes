@@ -2,9 +2,11 @@ package cc.irori.refixes.early.mixin;
 
 import cc.irori.refixes.early.util.ExistingTerrainMap;
 import com.hypixel.hytale.protocol.packets.worldmap.MapImage;
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.llamalad7.mixinextras.sugar.Local;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
@@ -24,6 +26,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(targets = "com.hypixel.hytale.server.core.universe.world.WorldMapImageTracker")
 public abstract class MixinWorldMapImageTrackerMissingTerrain {
+    @Shadow
+    @Final
+    private LongSet discarded;
 
     @Shadow
     @Final
@@ -48,7 +53,7 @@ public abstract class MixinWorldMapImageTrackerMissingTerrain {
                 requests.long2ObjectEntrySet().fastIterator();
         while (iterator.hasNext()) {
             Long2ObjectMap.Entry<CompletableFuture<MapImage>> entry = iterator.next();
-            if (!ExistingTerrainMap.isProbing(entry.getValue())) requested.add(entry.getLongKey());
+            if (refixes$terrain.advance(entry.getLongKey(), entry.getValue())) requested.add(entry.getLongKey());
         }
         cir.setReturnValue(requested);
     }
@@ -59,54 +64,51 @@ public abstract class MixinWorldMapImageTrackerMissingTerrain {
             LongFunction<CompletableFuture<MapImage>> requestImage,
             @Coerce Object deliver,
             CallbackInfo ci) {
-        if (!(requestImage instanceof ExistingTerrainMap terrain)) return;
-        refixes$terrain = terrain;
-        reloads.removeIf(terrain::isWaiting);
+        if (requestImage instanceof ExistingTerrainMap terrain) {
+            refixes$terrain = terrain;
+            terrain.recheck(reloads, maxRequests);
+        } else if (refixes$terrain != null) {
+            refixes$terrain.clear();
+            refixes$terrain = null;
+        }
     }
 
-    @Inject(
-            method = "pollImage",
+    @WrapWithCondition(
+            method = {"pollImage", "processReadyImages"},
             at =
                     @At(
                             value = "INVOKE",
                             target =
-                                    "Lcom/hypixel/hytale/server/core/universe/world/WorldMapImageTracker;recordFailure(J)V"),
-            cancellable = true,
+                                    "Lcom/hypixel/hytale/server/core/universe/world/WorldMapImageTracker;recordFailure(J)V",
+                            ordinal = 1),
             require = 2,
             allow = 2)
-    private void refixes$keepMissingTerrain(
-            long index,
-            LongFunction<CompletableFuture<MapImage>> requestImage,
-            CallbackInfoReturnable<MapImage> cir,
-            @Local CompletableFuture<MapImage> future) {
-        if (!(requestImage instanceof ExistingTerrainMap terrain) || !ExistingTerrainMap.isMissing(future)) return;
-        terrain.settleMissing(index, future);
-        cir.setReturnValue(null);
+    private boolean refixes$keepMissingTerrain(
+            @Coerce Object tracker, long index, @Local CompletableFuture<MapImage> future) {
+        return refixes$terrain == null || !refixes$terrain.settleMissing(index, future);
     }
 
-    @Inject(method = "processReadyImages", at = @At("HEAD"), require = 1, allow = 1)
-    private void refixes$settleMissingTerrain(CallbackInfo ci) {
-        ExistingTerrainMap terrain = refixes$terrain;
-        if (terrain == null) return;
-        ObjectIterator<Long2ObjectMap.Entry<CompletableFuture<MapImage>>> iterator =
-                requests.long2ObjectEntrySet().fastIterator();
-        while (iterator.hasNext()) {
-            Long2ObjectMap.Entry<CompletableFuture<MapImage>> entry = iterator.next();
-            long index = entry.getLongKey();
-            CompletableFuture<MapImage> future = entry.getValue();
-            if (reloads.contains(index) || !ExistingTerrainMap.isMissing(future)) continue;
-            iterator.remove();
-            terrain.settleMissing(index, future);
+    @Inject(method = "recordFailure", at = @At("TAIL"), require = 1, allow = 1)
+    private void refixes$delayFailedRetry(long index, CallbackInfo ci) {
+        if (refixes$terrain != null && !discarded.contains(index)) refixes$terrain.deferFailure(index);
+    }
+
+    @Inject(method = "deferReloads", at = @At("HEAD"), require = 1, allow = 1)
+    private void refixes$parkMissingReloads(LongList indices, CallbackInfo ci) {
+        if (refixes$terrain == null) return;
+        for (int i = 0; i < indices.size(); i++) {
+            long index = indices.getLong(i);
+            if (refixes$terrain.isWaiting(index)) reloads.remove(index);
         }
     }
 
-    @Inject(method = "isReloadPending", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
+    @Inject(method = "isSettled", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void refixes$skipMissingTerrain(long index, CallbackInfoReturnable<Boolean> cir) {
         ExistingTerrainMap terrain = refixes$terrain;
-        if (terrain != null && terrain.holdsBack(index)) cir.setReturnValue(true);
+        if (terrain != null && terrain.isWaiting(index)) cir.setReturnValue(true);
     }
 
-    @Inject(method = "queueReloads", at = @At("HEAD"), require = 1, allow = 1)
+    @Inject(method = "queueReloads", at = @At("TAIL"), require = 1, allow = 1)
     private void refixes$forgetReloadedTerrain(LongSet indices, boolean onlyTracked, CallbackInfo ci) {
         if (refixes$terrain != null) refixes$terrain.forget(indices);
     }
@@ -119,5 +121,6 @@ public abstract class MixinWorldMapImageTrackerMissingTerrain {
     @Inject(method = "clear", at = @At("HEAD"), require = 1, allow = 1)
     private void refixes$forgetMissingTerrain(CallbackInfo ci) {
         if (refixes$terrain != null) refixes$terrain.clear();
+        refixes$terrain = null;
     }
 }

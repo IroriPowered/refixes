@@ -8,7 +8,6 @@ import re
 import shutil
 import statistics
 import subprocess
-import sys
 import threading
 import time
 import uuid
@@ -19,13 +18,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 PLUGIN = REPO / "early/src/main/java/cc/irori/refixes/early/RefixesMixinPlugin.java"
-STATE = re.compile(r"\[Refixes\]\s+- \[( |x)\] (\w+)\s*$", re.M)
+STATE = re.compile(r"\[Refixes\]\s+- \[( |x)\] ([\w$]+)\s*$", re.M)
 SKIPPED = re.compile(r"\[Refixes\] Skipped switches: (.*)$", re.M)
 HEALTH = re.compile(r"Mixin transformation of .* failed|InjectionError|InvalidMixinException|current compatibility version")
 T975 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228, 11: 2.201,
         12: 2.179, 13: 2.160, 14: 2.145, 15: 2.131, 16: 2.120, 18: 2.101, 20: 2.086, 25: 2.060, 30: 2.042}
 
-HORDE = ("-Dai.hordeDistance=7 -Dai.hordeXOffset=16 -Dai.loadPad=4 -Dai.hordeWarmupMs=10000 -Dai.hordeMeasureMs=20000"
+HORDE = ("-Dai.hordeDistance=2 -Dai.hordeXOffset=16 -Dai.loadPad=4 -Dai.hordeWarmupMs=10000 -Dai.hordeMeasureMs=20000"
          " -Dai.hordeRole=Sheep").split()
 SCENARIOS = {
     "hns": {"fixture": "horde", "world": "nosave", "props": ["-Dai.hordeCount=250", "-Dai.hordeRepulsion=DefaultRepulsion"]},
@@ -55,8 +54,8 @@ def toggles():
     start = text.index("TOGGLES = List.of(")
     body = text[start:text.index(";", start)]
     out = {}
-    for m in re.finditer(r'toggle\(\s*"(\w+)",\s*"(\w+)",\s*(true|false)((?:,\s*"\w+")*)\s*\)', body):
-        mixins = re.findall(r'"(\w+)"', m.group(4))
+    for m in re.finditer(r'toggle\(\s*"(\w+)",\s*"(\w+)",\s*(true|false)((?:,\s*"[\w$]+")*)\s*\)', body):
+        mixins = re.findall(r'"([\w$]+)"', m.group(4))
         out[f"{m.group(1)}.{m.group(2)}"] = (m.group(3) == "true", mixins)
     return out
 
@@ -223,7 +222,8 @@ class Bench:
             env = "Env_Zone1_Plains" if spec["fixture"] == "spawnchange" else "Default"
             base.update({"Seed": 424242, "IsSpawningNPC": False, "IsSpawnMarkersEnabled": False, "IsBlockSpawnersEnabled": False,
                          "IsUnloadingChunks": False, "IsGameTimePaused": True,
-                         "WorldGen": {"Type": "Flat", "Layers": [{"From": 0, "To": 40, "BlockType": "Soil_Grass", "Environment": env}]}})
+                         "WorldGen": {"Type": "Flat", "Layers": [{"From": 0, "To": 39, "BlockType": "Soil_Dirt", "Environment": env},
+                                                                {"From": 39, "To": 40, "BlockType": "Soil_Grass", "Environment": env}]}})
             if spec["world"] == "nosave":
                 base["IsSavingChunks"] = False
             names = ["default"] + ([f"w{i:02d}" for i in range(1, 20)] if spec["fixture"] == "spawnchange" else [])
@@ -542,12 +542,13 @@ def main():
     run.add_argument("--keep-worlds", action="store_true")
     run.add_argument("--prop", action="append", default=[], help="extra JVM property for the probe, such as -Dai.hordeCount=100")
     run.add_argument("--world-config", default="{}", help="JSON merged into each world config")
-    for name in ("report", "profiles"):
-        r = sub.add_parser(name)
+    report_parser = sub.add_parser("report")
+    profiles_parser = sub.add_parser("profiles")
+    for r in (report_parser, profiles_parser):
         r.add_argument("--output-dir", type=Path, required=True)
         r.add_argument("--series", nargs="*")
-        r.add_argument("--baseline", default="defaults")
-        r.add_argument("--top", type=int, default=3)
+    report_parser.add_argument("--baseline", default="defaults")
+    profiles_parser.add_argument("--top", type=int, default=3)
     sub.add_parser("arms", help="list arm names")
     args = p.parse_args()
     if args.command == "arms":

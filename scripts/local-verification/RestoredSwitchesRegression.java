@@ -42,13 +42,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Positive boot checks for the opt-in UnknownBlockCleaner, RepulsionTicker and RepulsionNeighbors. The seed boot
- * places a block, a fluid and a container item of the test asset pack in a saved world. The pack is then removed and
- * the world reloaded with the cleaner off (everything stays) and on (everything is removed, a stock block stays).
- * The same boots spawn NPCs in a loaded flat world, add repulsion with {@code /repulsion add entity} and read the
- * repulsion patch counters.
- */
 public final class RestoredSwitchesRegression {
     static final String WORLD = "refixes-restored";
     static final String BLOCK = "Refixes_Test_Block";
@@ -62,7 +55,6 @@ public final class RestoredSwitchesRegression {
     static final String REPULSION_WORLD = "refixes-repulsion";
     static final String NPC_ROLE = "Sheep";
     static final int NPCS = 6;
-    /** Top of the default flat world's single grass layer. */
     static final double GROUND = 1;
 
     private RestoredSwitchesRegression() {}
@@ -79,7 +71,6 @@ public final class RestoredSwitchesRegression {
             Universe.get().getUniverseReady().get(180, TimeUnit.SECONDS);
             String mode = Files.readString(Path.of("restored-mode.txt")).trim();
             result.addProperty("mode", mode);
-            result.add("mixins", mixins());
             outcome(result, "cleaner", () -> mode.equals("seed") ? seed() : cleaner(mode.equals("on")));
             if (!mode.equals("seed")) outcome(result, "repulsion", () -> repulsion(mode.equals("on")));
         } catch (Throwable failure) {
@@ -116,15 +107,6 @@ public final class RestoredSwitchesRegression {
         result.addProperty(name, outcome);
     }
 
-    private static JsonObject mixins() throws Exception {
-        Class<?> options = Class.forName("cc.irori.refixes.early.EarlyOptions");
-        JsonObject out = new JsonObject();
-        for (String mixin : List.of(
-                "MixinRepulsionTicker", "MixinRepulsionNeighbors", "MixinFluidSection", "MixinBlockComponentSectionAccess"))
-            out.addProperty(mixin, (boolean) options.getMethod("isMixinEnabled", String.class).invoke(null, mixin));
-        return out;
-    }
-
     private static String seed() throws Exception {
         World world = Universe.get().addWorld(WORLD, "Void", null).get(60, TimeUnit.SECONDS);
         ChunkStore chunks = world.getChunkStore();
@@ -141,7 +123,6 @@ public final class RestoredSwitchesRegression {
             Store<ChunkStore> store = chunks.getStore();
             List<int[]> places = new ArrayList<>(List.of(
                     new int[] {BLOCK_X, Y, Z, block}, new int[] {CHEST_X, Y, Z, chest}, new int[] {STONE_X, Y, Z, stone}));
-            // Stone around the fluid keeps it from flowing while the seed world ticks.
             for (int[] wall : FLUID_WALLS) places.add(new int[] {FLUID_X + wall[0], Y + wall[1], Z + wall[2], stone});
             for (int[] place : places) {
                 BlockOperations.setBlock(chunks, section, place[0], place[1], place[2], place[3],
@@ -169,7 +150,6 @@ public final class RestoredSwitchesRegression {
         String state;
         do {
             Thread.sleep(250);
-            // The section can unload and reload between polls, so every check looks its ref up again.
             Ref<ChunkStore> section = section(chunks);
             state = onWorld(world, () -> section.isValid() ? state(chunks.getStore(), section) : "section reloading");
         } while (System.nanoTime() < deadline && !(enabled && state.equals("removed")));
@@ -202,8 +182,6 @@ public final class RestoredSwitchesRegression {
     private static String repulsion(boolean enabled) throws Exception {
         World world = repulsionWorld();
         ChunkStore chunks = world.getChunkStore();
-        // As the bench horde driver does: load the columns and the ground sections ticking before spawning, so the
-        // NPCs stay in the entity store instead of being parked in a non-ticking section.
         List<CompletableFuture<?>> loads = new ArrayList<>();
         for (int cx = -1; cx <= 1; cx++)
             for (int cz = -1; cz <= 1; cz++) {
@@ -259,7 +237,6 @@ public final class RestoredSwitchesRegression {
         return "pass: " + seen.toString().trim();
     }
 
-    /** A flat world that never unloads, so the spawned NPCs keep ticking. Deleted again on the next boot. */
     private static World repulsionWorld() throws Exception {
         WorldConfig config = new WorldConfig();
         config.setWorldGenProvider(new FlatWorldGenProvider());

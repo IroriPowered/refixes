@@ -12,6 +12,5 @@ public int getY() {return y;}
 public int getZ() {return z;}
 public void addKeepLoaded() {keeps++;acquired++;}
 public void removeKeepLoaded() {keeps--;released++; if(keeps<0) throw new AssertionError("section underflow");}
-public void resetKeepAlive() {}
 public void resetActiveTimer() {active++;}
 }

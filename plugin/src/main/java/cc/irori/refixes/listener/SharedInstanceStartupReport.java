@@ -1,7 +1,6 @@
 package cc.irori.refixes.listener;
 
 import cc.irori.refixes.early.EarlyOptions;
-import cc.irori.refixes.early.util.RefixesScheduler;
 import cc.irori.refixes.early.util.SharedInstanceConstants;
 import cc.irori.refixes.early.util.SharedInstancePrefixes;
 import cc.irori.refixes.util.Logs;
@@ -24,7 +23,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 public final class SharedInstanceStartupReport {
-
     private static final HytaleLogger LOGGER = Logs.logger();
 
     private final AtomicBoolean reported = new AtomicBoolean(false);
@@ -33,21 +31,18 @@ public final class SharedInstanceStartupReport {
 
     public void registerEvents(JavaPlugin plugin) {
         plugin.getEventRegistry().register(AllWorldsLoadedEvent.class, event -> {
-            if (reported.compareAndSet(false, true)) RefixesScheduler.get().execute(this::report);
+            if (reported.compareAndSet(false, true)) {
+                Thread.ofVirtual().name("Refixes-SharedInstances").start(this::report);
+            }
         });
     }
 
     private void report() {
         try {
-            Set<String> assets = new TreeSet<>();
-            Set<String> keyed = new HashSet<>();
-            for (String asset : InstancesPlugin.get().getInstanceAssets()) {
-                if (assets.add(asset) && hasInstanceKey(asset)) keyed.add(asset);
-            }
             Path worlds = Universe.get().getWorldsPath();
             for (Line line : lines(
-                    assets,
-                    keyed,
+                    InstancesPlugin.get().getInstanceAssets(),
+                    SharedInstanceStartupReport::hasInstanceKey,
                     EarlyOptions.SHARED_INSTANCES_INCLUDED_PREFIXES.get(),
                     EarlyOptions.SHARED_INSTANCES_EXCLUDED_PREFIXES.get(),
                     folder -> Files.isDirectory(worlds.resolve(folder)))) {
@@ -67,18 +62,16 @@ public final class SharedInstanceStartupReport {
 
     public static List<Line> lines(
             Collection<String> installed,
-            Set<String> keyedInstalled,
+            Predicate<String> hasKey,
             String[] included,
             String[] excluded,
             Predicate<String> savedWorld) {
         List<Line> lines = new ArrayList<>();
         Set<String> assets = new TreeSet<>();
         for (String asset : installed) assets.add(SharedInstancePrefixes.normalize(asset));
-        Set<String> keyed = new HashSet<>();
-        for (String asset : keyedInstalled) keyed.add(SharedInstancePrefixes.normalize(asset));
         Set<String> shared = new TreeSet<>();
         for (String asset : assets) {
-            if (!keyed.contains(asset) && SharedInstancePrefixes.isShared(asset, included, excluded)) shared.add(asset);
+            if (SharedInstancePrefixes.isShared(asset, included, excluded) && !hasKey.test(asset)) shared.add(asset);
         }
         lines.add(
                 new Line(false, "Shared instance assets: " + (shared.isEmpty() ? "none" : String.join(", ", shared))));
@@ -99,12 +92,13 @@ public final class SharedInstanceStartupReport {
         for (String asset : shared) sharedFolders.add(folder(asset));
         Set<String> unused = new TreeSet<>();
         for (String asset : assets) {
+            if (SharedInstancePrefixes.isShared(asset, included, excluded)) continue;
             String folder = folder(asset);
-            if (!shared.contains(asset)
-                    && !keyed.contains(asset)
-                    && !sharedFolders.contains(folder)
-                    && unused.add(folder)
-                    && savedWorld.test(folder)) {
+            if (!sharedFolders.contains(folder)
+                    && !unused.contains(folder)
+                    && savedWorld.test(folder)
+                    && !hasKey.test(asset)) {
+                unused.add(folder);
                 lines.add(new Line(
                         false,
                         "Saved shared world " + folder + " of " + asset

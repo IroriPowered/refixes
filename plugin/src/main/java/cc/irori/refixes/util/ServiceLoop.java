@@ -7,7 +7,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 public final class ServiceLoop implements Runnable {
-
     private static final HytaleLogger LOGGER = Logs.logger();
     private static final long REPEAT_LOG_NANOS = TimeUnit.MINUTES.toNanos(10);
 
@@ -38,23 +37,52 @@ public final class ServiceLoop implements Runnable {
     }
 
     public Runnable guard(Runnable work) {
-        return () -> {
-            if (stopped) return;
+        return new GuardedTask(work);
+    }
+
+    private final class GuardedTask implements Runnable {
+        private final Runnable work;
+        private final long queuedAt = System.nanoTime();
+        private long startedAt;
+        private long finishedAt;
+
+        private GuardedTask(Runnable work) {
+            this.work = work;
+        }
+
+        @Override
+        public void run() {
+            startedAt = System.nanoTime();
             try {
-                work.run();
-            } catch (VirtualMachineError fatal) {
-                throw fatal;
-            } catch (LinkageError error) {
-                if (!stop(error)) return;
-                try {
-                    RefixesScheduler.get().execute(this::cleanUp);
-                } catch (RuntimeException rejected) {
-                    cleanUp();
-                }
-            } catch (Throwable failure) {
-                failed(failure);
+                runGuarded(work);
+            } finally {
+                finishedAt = System.nanoTime();
             }
-        };
+        }
+
+        @Override
+        public String toString() {
+            return "Refixes " + feature + " (queue " + TimeUnit.NANOSECONDS.toMicros(startedAt - queuedAt)
+                    + " us, execution " + TimeUnit.NANOSECONDS.toMicros(finishedAt - startedAt) + " us)";
+        }
+    }
+
+    private void runGuarded(Runnable work) {
+        if (stopped) return;
+        try {
+            work.run();
+        } catch (VirtualMachineError fatal) {
+            throw fatal;
+        } catch (LinkageError error) {
+            if (!stop(error)) return;
+            try {
+                RefixesScheduler.get().execute(this::cleanUp);
+            } catch (RuntimeException rejected) {
+                cleanUp();
+            }
+        } catch (Throwable failure) {
+            failed(failure);
+        }
     }
 
     public void cancel() {

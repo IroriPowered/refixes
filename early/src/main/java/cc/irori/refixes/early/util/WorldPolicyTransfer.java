@@ -40,7 +40,7 @@ public final class WorldPolicyTransfer {
         if (initialReference == null) return nativeAttach.get();
         Pending pending;
         try {
-            pending = new Pending(destination, player, initialReference, nativeAttach, timeoutMillis);
+            pending = new Pending(destination, player, initialReference, nativeAttach, scheduler, timeoutMillis);
         } catch (RuntimeException | Error failure) {
             return CompletableFuture.failedFuture(failure);
         }
@@ -53,15 +53,8 @@ public final class WorldPolicyTransfer {
                 return CompletableFuture.failedFuture(new IllegalStateException("Player transfer is already pending"));
             }
         }
-        pending.result.whenComplete((added, failure) -> {
-            pending.cancelPoll();
-            pending.release();
-        });
-        try {
-            pending.setPoll(scheduler.scheduleAtFixedRate(pending::check, 0, 10, TimeUnit.MILLISECONDS));
-        } catch (RuntimeException | Error failure) {
-            pending.result.completeExceptionally(failure);
-        }
+        pending.result.whenComplete((added, failure) -> pending.release());
+        pending.scheduleCheck(0);
         return pending.result;
     }
 
@@ -87,6 +80,21 @@ public final class WorldPolicyTransfer {
         while ((stale = (WorldPolicyKey) STALE_WORLDS.poll()) != null) CLOSED_WORLDS.remove(stale);
     }
 
+    private static final class Barrier implements Runnable {
+        private volatile Runnable action;
+
+        void enqueue(World owner, Runnable action) {
+            this.action = action;
+            owner.execute(this);
+        }
+
+        @Override
+        public void run() {
+            Runnable action = this.action;
+            if (action != null) action.run();
+        }
+    }
+
     private static final class Pending {
         final World destination;
         final World source;
@@ -96,8 +104,9 @@ public final class WorldPolicyTransfer {
         final CompletableFuture<PlayerRef> result = new CompletableFuture<>();
         private final long startedAt = System.nanoTime();
         private final long timeoutNanos;
-        private ScheduledFuture<?> poll;
-        private boolean ownerQueued;
+        private final ScheduledExecutorService scheduler;
+        private final Barrier barrier = new Barrier();
+        private ScheduledFuture<?> retry;
         private boolean handedOff;
 
         Pending(
@@ -105,25 +114,29 @@ public final class WorldPolicyTransfer {
                 PlayerRef player,
                 Ref<EntityStore> initialReference,
                 Supplier<CompletableFuture<PlayerRef>> nativeAttach,
+                ScheduledExecutorService scheduler,
                 long timeoutMillis) {
             this.destination = destination;
             this.source = initialReference.getStore().getExternalData().getWorld();
             this.player = player;
             this.initialReference = initialReference;
             this.nativeAttach = nativeAttach;
+            this.scheduler = scheduler;
             this.timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         }
 
-        synchronized void setPoll(ScheduledFuture<?> task) {
-            this.poll = task;
-            if (this.result.isDone() || this.handedOff) task.cancel(false);
+        synchronized void scheduleCheck(long delayMillis) {
+            if (!canProceed()) return;
+            try {
+                this.retry = this.scheduler.schedule(this::check, delayMillis, TimeUnit.MILLISECONDS);
+            } catch (RuntimeException | Error failure) {
+                this.result.completeExceptionally(failure);
+            }
         }
 
-        synchronized void cancelPoll() {
-            if (this.poll != null) this.poll.cancel(false);
-        }
-
-        void release() {
+        synchronized void release() {
+            if (this.retry != null) this.retry.cancel(false);
+            this.barrier.action = null;
             synchronized (PENDING) {
                 PENDING.remove(this.player, this);
             }
@@ -138,11 +151,11 @@ public final class WorldPolicyTransfer {
         }
 
         synchronized void check() {
-            if (!canProceed() || this.ownerQueued) return;
-            this.ownerQueued = true;
+            this.retry = null;
+            if (!canProceed()) return;
             boolean overdue = System.nanoTime() - this.startedAt >= this.timeoutNanos;
             try {
-                this.source.execute(() -> onSource(overdue));
+                this.barrier.enqueue(this.source, () -> onSource(overdue));
             } catch (RuntimeException | Error failure) {
                 this.result.completeExceptionally(failure);
             }
@@ -158,7 +171,7 @@ public final class WorldPolicyTransfer {
                                 new IllegalStateException("Player removal did not finish before transfer timeout"));
                         return;
                     }
-                    this.ownerQueued = false;
+                    scheduleCheck(10);
                     return;
                 }
                 if (reference != null || this.player.getHolder() == null) {
@@ -170,7 +183,7 @@ public final class WorldPolicyTransfer {
                     this.result.completeExceptionally(new IllegalStateException("Destination world has shut down"));
                     return;
                 }
-                this.destination.execute(this::onDestination);
+                this.barrier.enqueue(this.destination, this::onDestination);
             } catch (RuntimeException | Error failure) {
                 this.result.completeExceptionally(failure);
             }
@@ -196,7 +209,6 @@ public final class WorldPolicyTransfer {
                     rejectBeforeAttach("Player transfer world is shutting down");
                     return;
                 }
-                cancelPoll();
             }
             try {
                 CompletableFuture<PlayerRef> attached = this.nativeAttach.get();

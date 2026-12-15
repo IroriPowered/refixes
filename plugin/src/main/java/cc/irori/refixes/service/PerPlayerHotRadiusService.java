@@ -4,6 +4,7 @@ import cc.irori.refixes.config.impl.PerPlayerHotRadiusConfig;
 import cc.irori.refixes.early.accessor.ServerViewRadiusAccess;
 import cc.irori.refixes.jfr.RefixesEvents;
 import cc.irori.refixes.util.Early;
+import cc.irori.refixes.util.EntityViewRadius;
 import cc.irori.refixes.util.HeapPressureMonitor;
 import cc.irori.refixes.util.Logs;
 import cc.irori.refixes.util.PlayerRadiusRevisions;
@@ -18,41 +19,39 @@ import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
 
 public class PerPlayerHotRadiusService {
-
     private static final HytaleLogger LOGGER = Logs.logger();
 
     private static final int MEMORY_VIEW_INCREASE_STEP = 1;
     private static final int RADIUS_INCREASE_STEP = 1;
-    private static final Path VIEW_RADIUS_RESTORE_FILE =
-            Paths.get("mods", "IroriPowered_Refixes", "viewradius-restore");
+    private static final LongAdder CHANGED = RefixesEvents.counter("PerPlayerHotRadius players changed");
 
     private ServiceLoop task;
-    private boolean registered;
-    private final Map<ChunkTracker, ManagedRadius> managedRadii = new HashMap<>();
-    private final Map<World, Integer> worldTargets = new HashMap<>();
+    private Object registration;
+    private final Map<ChunkTracker, ManagedRadius> managedRadii = new ConcurrentHashMap<>();
+    private final Map<World, WorldTarget> worldTargets = new ConcurrentHashMap<>();
     private volatile int currentTargetRadius;
     private volatile IdlePlayerService idlePlayerService;
     private AutoCloseable radiusGauge;
 
     private final Object memoryLock = new Object();
-    private HeapPressureMonitor heapMonitor;
-    private int initialMaxViewRadius = -1;
-    private int appliedMaxViewRadius = -1;
+    private volatile HeapPressureMonitor heapMonitor;
+    private volatile int initialMaxViewRadius = -1;
+    private volatile int appliedMaxViewRadius = -1;
     private long viewRadiusRevision = -1;
-    private long lastViewAdjustmentMs = 0L;
+    private long lastDecreaseNanos;
+    private final AtomicLong lastPressureOrRecoveryNanos = new AtomicLong();
+    private volatile boolean pendingSave;
+    private final AtomicBoolean recoveryQueued = new AtomicBoolean();
 
     public PerPlayerHotRadiusService() {
         currentTargetRadius = PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.MAX_RADIUS);
@@ -63,40 +62,18 @@ public class PerPlayerHotRadiusService {
     }
 
     public static void restoreSavedViewRadius() {
-        Integer radius = readRestore();
-        if (radius != null) {
-            restoreViewRadius(radius);
-        }
-    }
-
-    private static void restoreViewRadius(int radius) {
-        try {
-            HytaleServerConfig config = HytaleServer.get().getConfig();
-            if (config.getMaxViewRadius() != radius) {
-                config.setMaxViewRadius(radius);
-            }
-            saveRestoredViewRadius(config);
-        } catch (Exception e) {
-            LOGGER.atWarning().withCause(e).log("Failed to restore max view radius to %d", radius);
-        }
-    }
-
-    private static void saveRestoredViewRadius(HytaleServerConfig config) {
-        if (HytaleServer.get().isShuttingDown()) {
-            return;
-        }
-        HytaleServerConfig.save(config).join();
-        deleteRestore();
+        ViewRadiusRecovery.restore(HytaleServer.get().getConfig());
     }
 
     public synchronized void registerService() {
-        if (registered) {
+        if (registration != null) {
             return;
         }
         if (task != null) {
             task.cancel();
         }
-        registered = true;
+        Object owner = new Object();
+        registration = owner;
         if (PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.MEMORY_GUARD_ENABLED)) {
             if (!Early.hasMixins("MixinServerViewRadius")) {
                 LOGGER.atInfo().log(
@@ -113,25 +90,34 @@ public class PerPlayerHotRadiusService {
                 Math.max(1000, PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.CHECK_INTERVAL_MS));
         task = ServiceLoop.schedule(
                 "Per-player hot radius",
-                () -> {
-                    try {
-                        checkAndAdjust();
-                    } finally {
-                        if (initialMaxViewRadius >= 0
-                                && PerPlayerHotRadiusConfig.get()
-                                        .getValue(PerPlayerHotRadiusConfig.MEMORY_GUARD_ENABLED)) {
-                            recoverViewRadius();
-                        }
-                    }
-                },
-                this::unregisterService,
+                () -> runStep(owner),
+                () -> Thread.startVirtualThread(() -> stopAfterFailure(owner)),
                 5000,
                 interval);
-        radiusGauge = RefixesEvents.gauge("PerPlayerHotRadius radius", () -> getCurrentTargetRadius());
+        radiusGauge = RefixesEvents.gauge("PerPlayerHotRadius target radius", this::getCurrentTargetRadius);
+    }
+
+    private synchronized void runStep(Object owner) {
+        if (registration != owner) return;
+        try {
+            checkAndAdjust();
+        } finally {
+            scheduleRecovery();
+        }
+    }
+
+    private synchronized void stopAfterFailure(Object owner) {
+        if (registration != owner) return;
+        try {
+            unregisterService();
+        } catch (RuntimeException | LinkageError failure) {
+            LOGGER.atSevere().withCause(failure).log(
+                    "Per-player hot radius could not undo its changes after it stopped");
+        }
     }
 
     public synchronized void unregisterService() {
-        registered = false;
+        registration = null;
         if (task != null) {
             task.cancel();
             task = null;
@@ -144,6 +130,7 @@ public class PerPlayerHotRadiusService {
             radiusGauge = null;
         }
         worldTargets.clear();
+        currentTargetRadius = PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.MAX_RADIUS);
         restoreMemoryGuard();
         restoreHotRadii();
         if (!managedRadii.isEmpty() && !HytaleServer.get().isShuttingDown()) {
@@ -152,14 +139,17 @@ public class PerPlayerHotRadiusService {
     }
 
     private synchronized void restoreHotRadii() {
-        if (registered) {
+        if (registration != null) {
             return;
         }
         Set<ChunkTracker> onlineTrackers = new HashSet<>();
         for (PlayerRef playerRef : Universe.get().getPlayers()) {
             ChunkTracker tracker = playerRef.getChunkTracker();
             onlineTrackers.add(tracker);
-            ManagedRadius managed = managedRadii.get(tracker);
+            ManagedRadius managed;
+            synchronized (tracker) {
+                managed = managedRadii.get(tracker);
+            }
             if (managed == null) {
                 continue;
             }
@@ -168,11 +158,13 @@ public class PerPlayerHotRadiusService {
                 continue;
             }
             var reference = playerRef.getReference();
-            if (reference == null || !reference.isValid() || managed.pendingRestore == reference) {
+            if (reference == null || !reference.isValid()) {
                 continue;
             }
             World world = reference.getStore().getExternalData().getWorld();
+            if (managed.pendingRestore == reference && ++managed.missedRestores < 3) continue;
             managed.pendingRestore = reference;
+            managed.missedRestores = 0;
             try {
                 world.execute(ServiceLoop.guard(task, () -> {
                     synchronized (PerPlayerHotRadiusService.this) {
@@ -180,10 +172,12 @@ public class PerPlayerHotRadiusService {
                             return;
                         }
                         managed.pendingRestore = null;
-                        if (registered || managedRadii.get(tracker) != managed) {
+                        if (registration != null || managedRadii.get(tracker) != managed) {
                             return;
                         }
-                        if (playerRef.getReference() != reference || !reference.isValid()) {
+                        if (Universe.get().getPlayer(playerRef.getUuid()) != playerRef
+                                || playerRef.getReference() != reference
+                                || !reference.isValid()) {
                             return;
                         }
                         IdlePlayerService idleService = idlePlayerService;
@@ -215,23 +209,12 @@ public class PerPlayerHotRadiusService {
         }
     }
 
-    private synchronized void checkAndAdjust() {
-        if (!registered) {
-            return;
-        }
-        Set<ChunkTracker> onlineTrackers = new HashSet<>();
-        for (PlayerRef playerRef : Universe.get().getPlayers()) {
-            if (playerRef != null) {
-                onlineTrackers.add(playerRef.getChunkTracker());
-            }
-        }
-        managedRadii.keySet().retainAll(onlineTrackers);
-        IdlePlayerService idleService = idlePlayerService;
+    private void checkAndAdjust() {
+        managedRadii.values().removeIf(managed -> Universe.get().getPlayer(managed.player.getUuid()) != managed.player);
+        PerPlayerHotRadiusConfig config = PerPlayerHotRadiusConfig.get();
         Set<World> activeWorlds = new HashSet<>();
 
-        int lowestTarget = Integer.MAX_VALUE;
-        float lowestTps = 0f;
-        int appliedAtLowest = 0;
+        int lowestTarget = config.getValue(PerPlayerHotRadiusConfig.MAX_RADIUS);
 
         for (World world : Universe.get().getWorlds().values()) {
             if (world.getPlayerRefs().isEmpty()) {
@@ -240,40 +223,27 @@ public class PerPlayerHotRadiusService {
             activeWorlds.add(world);
             float worldTps = (float) TpsUtil.getWorldTps(world);
             int target = calculateTargetRadius(worldTps, (float) TpsUtil.getTargetTps(world));
-            Integer previous = worldTargets.get(world);
-            if (previous != null && target > previous) {
-                target = previous + RADIUS_INCREASE_STEP;
+            WorldTarget state = worldTargets.computeIfAbsent(world, ignored -> new WorldTarget());
+            synchronized (state) {
+                if (state.radius >= 0 && target > state.radius) target = state.radius + RADIUS_INCREASE_STEP;
+                state.radius = target;
+                state.tps = worldTps;
+                lowestTarget = Math.min(lowestTarget, target);
+                if (state.queued) continue;
+                state.queued = true;
             }
-            worldTargets.put(world, target);
-            int applied = applyToWorld(world, target, idleService);
-            if (target < lowestTarget) {
-                lowestTarget = target;
-                lowestTps = worldTps;
-                appliedAtLowest = applied;
+            try {
+                world.execute(ServiceLoop.guard(task, () -> applyToWorld(world, state)));
+            } catch (RuntimeException e) {
+                synchronized (state) {
+                    state.queued = false;
+                }
+                LOGGER.atWarning().atMostEvery(10, TimeUnit.MINUTES).withCause(e).log(
+                        "Could not queue hot radius adjustment in world %s", world.getName());
             }
         }
         worldTargets.keySet().retainAll(activeWorlds);
-
-        if (lowestTarget == Integer.MAX_VALUE) {
-            return;
-        }
-        if (lowestTarget != currentTargetRadius) {
-            if (appliedAtLowest > 0) {
-                LOGGER.atInfo().log(
-                        "Adjusted per-player hot radius: %d -> %d (TPS: %.1f, players: %d)",
-                        currentTargetRadius, lowestTarget, lowestTps, appliedAtLowest);
-                RefixesEvents.action(
-                        "PerPlayerHotRadius",
-                        String.format(
-                                java.util.Locale.ROOT,
-                                "radius %d to %d (TPS %.1f, players %d)",
-                                currentTargetRadius,
-                                lowestTarget,
-                                lowestTps,
-                                appliedAtLowest));
-            }
-            currentTargetRadius = lowestTarget;
-        }
+        currentTargetRadius = lowestTarget;
     }
 
     public int getCurrentTargetRadius() {
@@ -298,82 +268,83 @@ public class PerPlayerHotRadiusService {
         }
     }
 
-    private int applyToWorld(World world, int targetRadius, IdlePlayerService idleService) {
-        List<PlayerRef> snapshot = new ArrayList<>();
-        for (PlayerRef playerRef : world.getPlayerRefs()) {
-            if (playerRef == null) {
-                continue;
-            }
-            // IdlePlayer owns the hot radius of idle players; don't fight it.
-            if (idleService != null && idleService.isIdle(playerRef.getUuid())) {
-                continue;
-            }
-            snapshot.add(playerRef);
-        }
-        if (snapshot.isEmpty()) {
-            return 0;
-        }
-        try {
-            world.execute(ServiceLoop.guard(task, () -> {
-                synchronized (PerPlayerHotRadiusService.this) {
-                    if (!registered) {
-                        return;
-                    }
-                    for (PlayerRef playerRef : snapshot) {
-                        var reference = playerRef.getReference();
-                        if (reference == null
-                                || !reference.isValid()
-                                || reference.getStore().getExternalData().getWorld() != world) {
-                            continue;
-                        }
-                        if (idleService == null || !idleService.isIdle(playerRef.getUuid())) {
-                            updateHotRadius(playerRef, targetRadius);
-                        }
-                    }
-                }
-            }));
-            return snapshot.size();
-        } catch (RuntimeException e) {
-            LOGGER.atWarning().atMostEvery(10, TimeUnit.MINUTES).withCause(e).log(
-                    "Could not queue the hot radius of %d players in world %s", snapshot.size(), world.getName());
-            return 0;
-        }
+    private static final class WorldTarget {
+        int radius = -1;
+        float tps;
+        boolean queued;
     }
 
-    private boolean updateHotRadius(PlayerRef playerRef, int radius) {
-        ChunkTracker tracker = playerRef.getChunkTracker();
-        synchronized (tracker) {
-            int currentRadius = tracker.getMaxHotLoadedRadius();
-            long revision = PlayerRadiusRevisions.hot(tracker);
-            ManagedRadius managed = managedRadii.get(tracker);
-            if (managed == null) {
-                managed =
-                        new ManagedRadius(currentRadius, currentRadius != ChunkTracker.MAX_HOT_LOADED_RADIUS, revision);
-                managedRadii.put(tracker, managed);
-            } else if (currentRadius != managed.applied || revision != managed.revision) {
-                managed.original = currentRadius;
-                managed.capped = true;
-            }
-            int desired = managed.capped ? Math.min(radius, managed.original) : radius;
-            managed.applied = desired;
-            if (currentRadius == desired) {
-                managed.revision = revision;
-                return false;
-            }
-            tracker.setMaxHotLoadedRadius(desired);
-            managed.revision = PlayerRadiusRevisions.hot(tracker);
-            return true;
+    private void applyToWorld(World world, WorldTarget state) {
+        int target;
+        float tps;
+        synchronized (state) {
+            state.queued = false;
+            target = state.radius;
+            tps = state.tps;
         }
+        IdlePlayerService idle = idlePlayerService;
+        int changed = 0;
+        for (PlayerRef player : world.getPlayerRefs()) {
+            var reference = player.getReference();
+            if (reference == null
+                    || !reference.isValid()
+                    || reference.getStore().getExternalData().getWorld() != world
+                    || Universe.get().getPlayer(player.getUuid()) != player) continue;
+            ChunkTracker tracker = player.getChunkTracker();
+            synchronized (tracker) {
+                if (worldTargets.get(world) != state) break;
+                if (idle != null && idle.isIdle(player)) continue;
+                if (updateHotRadius(player, tracker, target)) changed++;
+            }
+        }
+        if (changed == 0) return;
+        CHANGED.add(changed);
+        String message = String.format(
+                java.util.Locale.ROOT,
+                "Hot radius target %d in world %s (TPS %.1f, players changed %d)",
+                target,
+                world.getName(),
+                tps,
+                changed);
+        LOGGER.atInfo().log("%s", message);
+        RefixesEvents.action("PerPlayerHotRadius", message);
+    }
+
+    private boolean updateHotRadius(PlayerRef player, ChunkTracker tracker, int radius) {
+        int currentRadius = tracker.getMaxHotLoadedRadius();
+        long revision = PlayerRadiusRevisions.hot(tracker);
+        ManagedRadius managed = managedRadii.get(tracker);
+        if (managed == null) {
+            managed = new ManagedRadius(
+                    player, currentRadius, currentRadius != ChunkTracker.MAX_HOT_LOADED_RADIUS, revision);
+            managedRadii.put(tracker, managed);
+        } else if (currentRadius != managed.applied || revision != managed.revision) {
+            managed.original = currentRadius;
+            managed.capped = true;
+        }
+        int desired = managed.capped ? Math.min(radius, managed.original) : radius;
+        if (currentRadius == desired) {
+            managed.applied = currentRadius;
+            managed.revision = revision;
+            return false;
+        }
+        tracker.setMaxHotLoadedRadius(desired);
+        managed.applied = tracker.getMaxHotLoadedRadius();
+        managed.revision = PlayerRadiusRevisions.hot(tracker);
+        return managed.applied != currentRadius;
     }
 
     private static final class ManagedRadius {
+        final PlayerRef player;
         int original;
         int applied;
         boolean capped;
         long revision;
         Ref<EntityStore> pendingRestore;
+        int missedRestores;
 
-        ManagedRadius(int original, boolean capped, long revision) {
+        ManagedRadius(PlayerRef player, int original, boolean capped, long revision) {
+            this.player = player;
             this.original = original;
             this.applied = original;
             this.capped = capped;
@@ -385,186 +356,166 @@ public class PerPlayerHotRadiusService {
         synchronized (memoryLock) {
             HytaleServerConfig config = HytaleServer.get().getConfig();
             synchronized (config) {
-                int engineValue = config.getMaxViewRadius();
-                Integer restored = readRestore();
-                if (restored != null) {
-                    // Leftover file means an unclean shutdown; it holds the true (pre-reduction) baseline.
-                    initialMaxViewRadius = restored;
-                    if (engineValue != restored) {
-                        config.setMaxViewRadius(restored);
-                    }
-                } else {
-                    initialMaxViewRadius = engineValue;
-                    writeRestore(engineValue);
-                }
-                appliedMaxViewRadius = config.getMaxViewRadius();
+                initialMaxViewRadius = appliedMaxViewRadius = config.getMaxViewRadius();
                 viewRadiusRevision = memoryViewRadiusRevision(config);
             }
-            lastViewAdjustmentMs = System.currentTimeMillis();
-
+            lastDecreaseNanos = System.nanoTime();
+            HeapPressureMonitor monitor = new HeapPressureMonitor();
+            heapMonitor = monitor;
             double threshold = PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.MEMORY_HEAP_THRESHOLD);
-            heapMonitor = new HeapPressureMonitor();
-            heapMonitor.start(threshold, this::onMemoryPressure);
+            AtomicBoolean pending = new AtomicBoolean();
+            monitor.start(threshold, () -> {
+                if (heapMonitor != monitor) return;
+                lastPressureOrRecoveryNanos.set(System.nanoTime());
+                if (pending.compareAndSet(false, true)) {
+                    Thread.startVirtualThread(() -> {
+                        try {
+                            synchronized (memoryLock) {
+                                if (heapMonitor == monitor) onMemoryPressure();
+                            }
+                        } finally {
+                            pending.set(false);
+                        }
+                    });
+                }
+            });
         }
     }
 
     private void restoreMemoryGuard() {
         synchronized (memoryLock) {
-            if (heapMonitor != null) {
-                heapMonitor.stop();
-                heapMonitor = null;
-            }
-            if (initialMaxViewRadius < 0) {
-                return;
-            }
-            int restored = initialMaxViewRadius;
-            try {
-                HytaleServerConfig config = HytaleServer.get().getConfig();
-                synchronized (config) {
-                    currentMemoryViewRadius(config);
-                    restored = initialMaxViewRadius;
-                    if (config.getMaxViewRadius() != restored) {
-                        config.setMaxViewRadius(restored);
-                    }
-                    initialMaxViewRadius = -1;
-                }
-                saveRestoredViewRadius(config);
-            } catch (Exception e) {
-                LOGGER.atWarning().withCause(e).log("Failed to restore max view radius to %d", restored);
-            } finally {
-                initialMaxViewRadius = -1;
-            }
+            if (heapMonitor == null) return;
+            heapMonitor.stop();
+            heapMonitor = null;
+            HytaleServerConfig config = HytaleServer.get().getConfig();
+            boolean changed = currentMemoryViewRadius(config) != initialMaxViewRadius
+                    && setMemoryViewRadius(config, initialMaxViewRadius);
+            finishPendingSave(config);
+            pendingSave = false;
+            if (changed) EntityViewRadius.syncAll();
         }
     }
 
     private void onMemoryPressure() {
         synchronized (memoryLock) {
-            if (initialMaxViewRadius < 0) {
-                return;
-            }
+            if (heapMonitor == null) return;
+            long now = System.nanoTime();
+            lastPressureOrRecoveryNanos.set(now);
             HytaleServerConfig serverConfig = HytaleServer.get().getConfig();
-            synchronized (serverConfig) {
-                int current = currentMemoryViewRadius(serverConfig);
-                PerPlayerHotRadiusConfig config = PerPlayerHotRadiusConfig.get();
-                int minView = Math.min(
-                        initialMaxViewRadius,
-                        Math.max(1, config.getValue(PerPlayerHotRadiusConfig.MEMORY_MIN_VIEW_RADIUS)));
-                double decreaseFactor = config.getValue(PerPlayerHotRadiusConfig.MEMORY_VIEW_DECREASE_FACTOR);
-                long minStepMs = Math.max(1000L, config.getValue(PerPlayerHotRadiusConfig.CHECK_INTERVAL_MS));
-
-                long now = System.currentTimeMillis();
-                // Throttle the descent to at most one step per interval, even during a GC storm.
-                if (now - lastViewAdjustmentMs < minStepMs) {
-                    return;
-                }
-                int target = Math.max(minView, (int) Math.floor(decreaseFactor * current));
-                if (target < current) {
-                    setMemoryViewRadius(serverConfig, target);
-                    LOGGER.atWarning().log("Memory pressure: reducing max view radius %d -> %d", current, target);
-                    RefixesEvents.action(
-                            "PerPlayerHotRadius",
-                            String.format(java.util.Locale.ROOT, "memory view radius %d to %d", current, target));
-                    lastViewAdjustmentMs = now;
-                }
-            }
+            if (!finishPendingSave(serverConfig)) return;
+            PerPlayerHotRadiusConfig config = PerPlayerHotRadiusConfig.get();
+            int current = currentMemoryViewRadius(serverConfig);
+            long interval = Math.max(1000L, config.getValue(PerPlayerHotRadiusConfig.CHECK_INTERVAL_MS));
+            if (now - lastDecreaseNanos < TimeUnit.MILLISECONDS.toNanos(interval)) return;
+            int minView = Math.max(1, config.getValue(PerPlayerHotRadiusConfig.MEMORY_MIN_VIEW_RADIUS));
+            double factor = config.getValue(PerPlayerHotRadiusConfig.MEMORY_VIEW_DECREASE_FACTOR);
+            int target = Math.max(minView, (int) Math.floor(factor * current));
+            if (target >= current || !setMemoryViewRadius(serverConfig, target)) return;
+            lastDecreaseNanos = now;
+            finishAdjustment(serverConfig);
+            LOGGER.atWarning().log("Memory pressure: reducing max view radius %d -> %d", current, target);
+            RefixesEvents.action("PerPlayerHotRadius", "memory view radius " + current + " to " + target);
         }
+    }
+
+    private void scheduleRecovery() {
+        HeapPressureMonitor monitor = heapMonitor;
+        if (monitor == null
+                || (!pendingSave && appliedMaxViewRadius == initialMaxViewRadius)
+                || !PerPlayerHotRadiusConfig.get().getValue(PerPlayerHotRadiusConfig.MEMORY_GUARD_ENABLED)
+                || !recoveryQueued.compareAndSet(false, true)) return;
+        ServiceLoop loop = task;
+        Thread.startVirtualThread(() -> {
+            try {
+                loop.guard(() -> {
+                            synchronized (memoryLock) {
+                                if (monitor == heapMonitor) recoverViewRadius();
+                            }
+                        })
+                        .run();
+            } finally {
+                recoveryQueued.set(false);
+            }
+        });
     }
 
     private void recoverViewRadius() {
         synchronized (memoryLock) {
-            if (initialMaxViewRadius < 0) {
+            if (heapMonitor == null) return;
+            HytaleServerConfig serverConfig = HytaleServer.get().getConfig();
+            if (!finishPendingSave(serverConfig)) return;
+            PerPlayerHotRadiusConfig config = PerPlayerHotRadiusConfig.get();
+            int current = currentMemoryViewRadius(serverConfig);
+            if (current >= initialMaxViewRadius) return;
+            long now = System.nanoTime();
+            if (heapMonitor.currentAfterGcRatio() >= config.getValue(PerPlayerHotRadiusConfig.MEMORY_HEAP_THRESHOLD)) {
+                lastPressureOrRecoveryNanos.set(now);
                 return;
             }
-            HytaleServerConfig serverConfig = HytaleServer.get().getConfig();
-            synchronized (serverConfig) {
-                int current = currentMemoryViewRadius(serverConfig);
-                if (current >= initialMaxViewRadius) {
-                    return;
-                }
-                PerPlayerHotRadiusConfig config = PerPlayerHotRadiusConfig.get();
-                double threshold = config.getValue(PerPlayerHotRadiusConfig.MEMORY_HEAP_THRESHOLD);
-                long recoveryWaitMs =
-                        Math.max(1000L, config.getValue(PerPlayerHotRadiusConfig.MEMORY_RECOVERY_WAIT_SECONDS) * 1000L);
-
-                long now = System.currentTimeMillis();
-                if (now - lastViewAdjustmentMs < recoveryWaitMs) {
-                    return;
-                }
-                if (heapMonitor != null && heapMonitor.currentAfterGcRatio() >= threshold) {
-                    return;
-                }
-                int target = Math.min(current + MEMORY_VIEW_INCREASE_STEP, initialMaxViewRadius);
-                if (target > current) {
-                    setMemoryViewRadius(serverConfig, target);
-                    LOGGER.atInfo().log("Memory recovered: increasing max view radius %d -> %d", current, target);
-                    lastViewAdjustmentMs = now;
-                }
-            }
+            long wait = Math.max(1, config.getValue(PerPlayerHotRadiusConfig.MEMORY_RECOVERY_WAIT_SECONDS));
+            if (now - lastPressureOrRecoveryNanos.get() < TimeUnit.SECONDS.toNanos(wait)) return;
+            int target = Math.min(current + MEMORY_VIEW_INCREASE_STEP, initialMaxViewRadius);
+            if (!setMemoryViewRadius(serverConfig, target)) return;
+            lastPressureOrRecoveryNanos.set(now);
+            finishAdjustment(serverConfig);
+            LOGGER.atInfo().log("Memory recovered: increasing max view radius %d -> %d", current, target);
         }
     }
 
     private int currentMemoryViewRadius(HytaleServerConfig config) {
+        boolean hadMarker = appliedMaxViewRadius != initialMaxViewRadius || pendingSave;
+        synchronized (config) {
+            if (stillOwnsViewRadius(config)) return appliedMaxViewRadius;
+        }
+        if (hadMarker) ViewRadiusRecovery.discard();
+        return appliedMaxViewRadius;
+    }
+
+    private boolean stillOwnsViewRadius(HytaleServerConfig config) {
         int current = config.getMaxViewRadius();
         long revision = memoryViewRadiusRevision(config);
-        if (current != appliedMaxViewRadius || revision != viewRadiusRevision) {
-            initialMaxViewRadius = current;
-            appliedMaxViewRadius = current;
-            viewRadiusRevision = revision;
-            writeRestore(current);
+        if (current == appliedMaxViewRadius && revision == viewRadiusRevision) return true;
+        initialMaxViewRadius = appliedMaxViewRadius = current;
+        viewRadiusRevision = revision;
+        pendingSave = false;
+        return false;
+    }
+
+    private boolean setMemoryViewRadius(HytaleServerConfig config, int radius) {
+        if (radius != initialMaxViewRadius
+                && !ViewRadiusRecovery.prepare(initialMaxViewRadius, appliedMaxViewRadius, radius)) return false;
+        synchronized (config) {
+            if (stillOwnsViewRadius(config)) {
+                config.setMaxViewRadius(radius);
+                appliedMaxViewRadius = config.getMaxViewRadius();
+                viewRadiusRevision = memoryViewRadiusRevision(config);
+                pendingSave = true;
+                return true;
+            }
         }
-        return current;
+        ViewRadiusRecovery.discard();
+        return false;
     }
 
-    private void setMemoryViewRadius(HytaleServerConfig config, int radius) {
-        config.setMaxViewRadius(radius);
-        appliedMaxViewRadius = config.getMaxViewRadius();
-        viewRadiusRevision = memoryViewRadiusRevision(config);
+    private void finishAdjustment(HytaleServerConfig config) {
+        EntityViewRadius.syncAll();
+        finishPendingSave(config);
     }
 
-    private static long memoryViewRadiusRevision(HytaleServerConfig config) {
+    private boolean finishPendingSave(HytaleServerConfig config) {
+        if (!pendingSave) return true;
+        pendingSave = !ViewRadiusRecovery.settle(config, initialMaxViewRadius, appliedMaxViewRadius);
+        currentMemoryViewRadius(config);
+        return !pendingSave;
+    }
+
+    static long memoryViewRadiusRevision(HytaleServerConfig config) {
         return Early.isEnabled() ? RadiusWrites.revision(config) : -1;
     }
 
     private static final class RadiusWrites {
         private static long revision(HytaleServerConfig config) {
             return config instanceof ServerViewRadiusAccess access ? access.refixes$getViewRadiusRevision() : -1;
-        }
-    }
-
-    private static Integer readRestore() {
-        try {
-            if (!Files.isRegularFile(VIEW_RADIUS_RESTORE_FILE)) {
-                return null;
-            }
-            String content = Files.readString(VIEW_RADIUS_RESTORE_FILE, StandardCharsets.UTF_8)
-                    .trim();
-            int radius = Integer.parseInt(content);
-            if (radius <= 0 || radius > HytaleServerConfig.MAX_VIEW_RADIUS_LIMIT) {
-                throw new IllegalArgumentException("Saved view radius is outside the server limits");
-            }
-            return radius;
-        } catch (Exception e) {
-            LOGGER.atWarning().withCause(e).log("Failed to read saved max view radius");
-            return null;
-        }
-    }
-
-    private static void writeRestore(int value) {
-        try {
-            Files.createDirectories(VIEW_RADIUS_RESTORE_FILE.getParent());
-            Files.writeString(VIEW_RADIUS_RESTORE_FILE, Integer.toString(value), StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            LOGGER.atWarning().withCause(e).log(
-                    "Failed to save max view radius %d, so it cannot be restored after an unclean shutdown", value);
-        }
-    }
-
-    private static void deleteRestore() {
-        try {
-            Files.deleteIfExists(VIEW_RADIUS_RESTORE_FILE);
-        } catch (Exception e) {
-            LOGGER.atWarning().withCause(e).log(
-                    "Failed to delete the saved max view radius, so it is applied again at the next start");
         }
     }
 }

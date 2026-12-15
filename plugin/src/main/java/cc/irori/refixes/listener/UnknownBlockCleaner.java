@@ -29,6 +29,7 @@ import com.hypixel.hytale.server.core.inventory.ItemStack;
 import com.hypixel.hytale.server.core.inventory.container.ItemContainer;
 import com.hypixel.hytale.server.core.modules.block.components.ItemContainerBlock;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
+import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.SetBlockSettings;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.chunk.BlockOperations;
@@ -43,20 +44,17 @@ import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import com.hypixel.hytale.server.core.util.FillerBlockUtil;
 import it.unimi.dsi.fastutil.shorts.Short2ReferenceMaps;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
+import java.util.IdentityHashMap;
 import java.util.Map;
-import java.util.Queue;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 
 public final class UnknownBlockCleaner {
-
     private static final HytaleLogger LOGGER = Logs.logger();
     private static final LongAdder REMOVED = RefixesEvents.counter("UnknownBlockCleaner removed");
-    private static final Queue<PendingSection> pendingSections = new ArrayDeque<>();
+    private static final Map<World, WorldQueue> pendingSections = new IdentityHashMap<>();
     private static ScheduledFuture<?> cleanerTask;
     private static volatile long generation;
     private static volatile boolean running;
@@ -65,7 +63,15 @@ public final class UnknownBlockCleaner {
 
     public static synchronized void registerEvents(JavaPlugin plugin) {
         shutdown();
-        long currentGeneration = generation;
+        try {
+            start(plugin, generation);
+        } catch (RuntimeException e) {
+            shutdown();
+            throw e;
+        }
+    }
+
+    private static void start(JavaPlugin plugin, long currentGeneration) {
         running = true;
         plugin.getChunkStoreRegistry().registerSystem(new SectionAddedSystem(currentGeneration));
         plugin.getEventRegistry().registerGlobal(AddPlayerToWorldEvent.class, event -> {
@@ -102,63 +108,67 @@ public final class UnknownBlockCleaner {
         return running && generation == currentGeneration;
     }
 
-    private static synchronized void enqueue(PendingSection section, long currentGeneration) {
+    private static synchronized void enqueue(World world, Ref<ChunkStore> ref, long currentGeneration) {
         if (isRunning(currentGeneration)) {
-            pendingSections.add(section);
+            pendingSections.computeIfAbsent(world, WorldQueue::new).sections.addLast(ref);
         }
     }
 
-    private static void drainQueue(long currentGeneration) {
-        Map<World, List<PendingSection>> byWorld = new HashMap<>();
-        synchronized (UnknownBlockCleaner.class) {
-            if (!isRunning(currentGeneration)) {
-                return;
-            }
-            PendingSection section;
-            while ((section = pendingSections.poll()) != null) {
-                byWorld.computeIfAbsent(section.world(), ignored -> new ArrayList<>())
-                        .add(section);
-            }
-        }
-        for (Map.Entry<World, List<PendingSection>> entry : byWorld.entrySet()) {
-            if (!isRunning(currentGeneration)) {
-                return;
-            }
-            if (!entry.getKey().isAlive()) {
+    private static boolean ownsWorld(World world) {
+        return world.isAlive() && Universe.get().getWorld(world.getName()) == world;
+    }
+
+    private static synchronized void drainQueue(long currentGeneration) {
+        if (!isRunning(currentGeneration) || pendingSections.isEmpty()) return;
+
+        var worlds = pendingSections.keySet().iterator();
+        while (worlds.hasNext()) {
+            World world = worlds.next();
+            if (!ownsWorld(world)) {
+                worlds.remove();
                 continue;
             }
+            WorldQueue queue = pendingSections.get(world);
+            if (queue.scheduled) continue;
+            queue.scheduled = true;
             try {
-                entry.getKey().execute(() -> processSections(entry.getValue(), currentGeneration));
-            } catch (Exception e) {
-                LOGGER.atWarning().withCause(e).log(
-                        "Unable to schedule unknown section cleanup in world '%s'",
-                        entry.getKey().getName());
+                world.execute(queue.drain);
+            } catch (RuntimeException e) {
+                queue.scheduled = false;
+                LOGGER.atWarning().atMostEvery(1, TimeUnit.MINUTES).withCause(e).log(
+                        "Unable to schedule unknown section cleanup in world '%s'", world.getName());
             }
         }
     }
 
-    private static void processSections(List<PendingSection> sections, long currentGeneration) {
-        int budgetMs = Math.max(1, UnknownBlockCleanerConfig.get().getValue(UnknownBlockCleanerConfig.BUDGET_MS));
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
-        for (int i = 0; i < sections.size(); i++) {
-            if (!isRunning(currentGeneration)) {
-                return;
-            }
-            PendingSection section = sections.get(i);
-            if (!section.world().isAlive()) {
-                return;
-            }
-            try {
-                cleanSection(section.reference());
-            } catch (Exception e) {
-                LOGGER.atWarning().withCause(e).log(
-                        "Error cleaning section in world '%s'", section.world().getName());
-            }
-            if (System.nanoTime() >= deadline) {
-                for (int j = i + 1; j < sections.size(); j++) {
-                    enqueue(sections.get(j), currentGeneration);
+    private static void processSections(World world, long currentGeneration) {
+        WorldQueue queue;
+        synchronized (UnknownBlockCleaner.class) {
+            if (!isRunning(currentGeneration)) return;
+            queue = pendingSections.get(world);
+            if (queue == null) return;
+        }
+        try {
+            if (!ownsWorld(world)) return;
+            int budgetMs = Math.max(1, UnknownBlockCleanerConfig.get().getValue(UnknownBlockCleanerConfig.BUDGET_MS));
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
+            do {
+                Ref<ChunkStore> ref;
+                synchronized (UnknownBlockCleaner.class) {
+                    if (!isRunning(currentGeneration) || !world.isAlive()) return;
+                    ref = queue.sections.pollFirst();
                 }
-                return;
+                if (ref == null) return;
+                try {
+                    cleanSection(ref);
+                } catch (Exception e) {
+                    LOGGER.atWarning().withCause(e).log("Error cleaning section in world '%s'", world.getName());
+                }
+            } while (System.nanoTime() - deadline < 0);
+        } finally {
+            synchronized (UnknownBlockCleaner.class) {
+                queue.scheduled = false;
+                if (queue.sections.isEmpty() || !ownsWorld(world)) pendingSections.remove(world, queue);
             }
         }
     }
@@ -445,7 +455,16 @@ public final class UnknownBlockCleaner {
         return false;
     }
 
-    private record PendingSection(World world, Ref<ChunkStore> reference) {}
+    private static final class WorldQueue {
+        final ArrayDeque<Ref<ChunkStore>> sections = new ArrayDeque<>();
+        final Runnable drain;
+        boolean scheduled;
+
+        WorldQueue(World world) {
+            long currentGeneration = generation;
+            drain = () -> processSections(world, currentGeneration);
+        }
+    }
 
     public static final class SectionAddedSystem extends RefSystem<ChunkStore> {
         private final long currentGeneration;
@@ -460,7 +479,7 @@ public final class UnknownBlockCleaner {
                 AddReason reason,
                 Store<ChunkStore> store,
                 CommandBuffer<ChunkStore> commandBuffer) {
-            enqueue(new PendingSection(store.getExternalData().getWorld(), ref), currentGeneration);
+            enqueue(store.getExternalData().getWorld(), ref, currentGeneration);
         }
 
         @Override

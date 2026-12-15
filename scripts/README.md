@@ -13,6 +13,8 @@ python3 scripts/verify.py worksheet --java-home "$JAVA_HOME" \
 
 The Refixes JAR must be built for the old version, since its Mixin set and fingerprints are the ones checked. The Hyinit JAR must be 0.6.0 or newer. When Hyinit compared the fingerprints of another Hytale version than the baseline server JAR, the worksheet says so in its first lines. `--source-old` and `--source-new` are optional checkouts of the Hytale shared source at the commits of the two servers, for example `git -C hytale-shared-source worktree add --detach ../hss-old <commit>`. With them the diffs show Java source, without them normalized bytecode. The result is `verify/worksheet/worksheet.md`, with Hyinit's report in `report.json` and the code of the changed members in `worksheet.json`. `all` does not run it.
 
+`apply --assets Assets.zip --full-boot` checks the default and all-switch boots. On a matching server version it also starts a Quiche listener with outgoing queue limits off, verifies the 32-packet initial window and stops the server. `all` includes these checks with the same flags.
+
 ## Live checks
 
 `live` boots one server with assets and checks two fixes that need live stores. It adds a chunk loader, runs `/chunk unload` on its column and expects the command to succeed and the column to be loaded again. It also starts with a shared instance world whose removal Hytale has already begun and expects Refixes to leave that world to Hytale.
@@ -31,16 +33,6 @@ The server log is `verify/live/logs/live.log`. `all` does not run it, and only o
 
 ```sh
 python3 scripts/verify.py queue-limits --java-home "$JAVA_HOME" \
-  --hyinit-jar Hyinit.jar --refixes-jar build/bundle/refixes-X.X.X.jar \
-  --server-jar Server.jar --output-dir verify
-```
-
-## IPv4 fallback
-
-`ipv4-fallback` runs Hyinit twice without assets. The first JVM has no IPv6, through `-Djava.net.preferIPv4Stack=true -Dio.netty.transport.noNative=true`, and expects the QUIC transport to start, warn that IPv6 is not available and bind IPv4, and a wildcard bind to ask only for `0.0.0.0`. The second JVM has IPv6 and expects the `::`, `0.0.0.0` and `::1` binds and no warning. Refixes has no patch here: both JVMs check that Hytale's own IPv4 fallback works with Refixes loaded. It needs a host with IPv6, and `all` runs it.
-
-```sh
-python3 scripts/verify.py ipv4-fallback --java-home "$JAVA_HOME" \
   --hyinit-jar Hyinit.jar --refixes-jar build/bundle/refixes-X.X.X.jar \
   --server-jar Server.jar --output-dir verify
 ```

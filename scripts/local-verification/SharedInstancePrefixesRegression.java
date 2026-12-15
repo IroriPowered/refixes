@@ -9,6 +9,8 @@ import cc.irori.refixes.listener.SharedInstanceStartupReport.Line;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.hypixel.hytale.codec.ExtraInfo;
+import com.hypixel.hytale.server.core.util.BsonUtil;
 import com.hypixel.hytale.server.core.util.Config;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -73,7 +75,11 @@ public final class SharedInstancePrefixesRegression {
 
     private static void report() {
         Set<String> keyed = Set.of("Forgotten_Temple_Goblins");
-        List<Line> lines = SharedInstanceStartupReport.lines(ASSETS, keyed, new String[0], new String[] {"Portals/"},
+        List<Line> lines = SharedInstanceStartupReport.lines(ASSETS, asset -> {
+            require(!asset.startsWith("Portals/") || asset.equals("Portals/Portals_Goblins"),
+                    "Excluded assets without saved worlds must not be loaded: " + asset);
+            return keyed.contains(asset);
+        }, new String[0], new String[] {"Portals/"},
                 folder -> folder.equals("instance-shared-Portals-Portals_Goblins")
                         || folder.equals("instance-shared-Forgotten_Temple_Goblins"));
         expect(lines, false, "Shared instance assets: Basic, Forgotten_Temple, Regions/Zone1_Plains1, The_Deepworks");
@@ -81,34 +87,34 @@ public final class SharedInstancePrefixesRegression {
                 + " by new spawns because the SharedInstances prefixes no longer share it");
         require(lines.size() == 2, "An asset with its own InstanceKey must be neither listed nor reported unused: " + lines);
 
-        lines = SharedInstanceStartupReport.lines(ASSETS, keyed, new String[] {"Basic", "Basic", null},
+        lines = SharedInstanceStartupReport.lines(ASSETS, keyed::contains, new String[] {"Basic", "Basic", null},
                 new String[] {"Portals/", "Portals/", null, "Basic"}, folder -> false);
         expect(lines, false, "Shared instance assets: none");
         expect(lines, true, "Shared instance prefix \"Basic\" is in both IncludedPrefixes and ExcludedPrefixes, so it shares nothing");
         require(lines.size() == 2, "Duplicate and null entries must still give one report: " + lines);
 
         List<String> colliding = List.of("A/B", "A-B");
-        lines = SharedInstanceStartupReport.lines(colliding, Set.of(), new String[0], new String[] {"A/"},
+        lines = SharedInstanceStartupReport.lines(colliding, asset -> false, new String[0], new String[] {"A/"},
                 folder -> folder.equals("instance-shared-A-B"));
         expect(lines, false, "Shared instance assets: A-B");
         require(lines.size() == 1, "A folder that a shared asset still uses must not be reported unused: " + lines);
 
         List<String> windows = List.of("Basic", "Portals\\Portals_Goblins", "Portals\\Portals_Hedera");
-        lines = SharedInstanceStartupReport.lines(windows, Set.of(), new String[] {"Portals/Portals_Goblins"},
+        lines = SharedInstanceStartupReport.lines(windows, asset -> false, new String[] {"Portals/Portals_Goblins"},
                 new String[0], folder -> false);
         expect(lines, false, "Shared instance assets: Portals/Portals_Goblins");
         require(lines.size() == 1, "A backslash asset list must give no false typo WARN: " + lines);
-        lines = SharedInstanceStartupReport.lines(windows, Set.of(), new String[0], new String[0],
+        lines = SharedInstanceStartupReport.lines(windows, asset -> false, new String[0], new String[0],
                 folder -> folder.equals("instance-shared-Portals-Portals_Goblins"));
         expect(lines, false, "Shared instance assets: Basic, Portals/Portals_Goblins, Portals/Portals_Hedera");
         require(lines.size() == 1, "Unexpected startup lines for a backslash asset list: " + lines);
-        lines = SharedInstanceStartupReport.lines(windows, Set.of(), new String[] {"Portals\\"}, new String[] {"Portals/"},
+        lines = SharedInstanceStartupReport.lines(windows, asset -> false, new String[] {"Portals\\"}, new String[] {"Portals/"},
                 folder -> false);
         expect(lines, false, "Shared instance assets: none");
         expect(lines, true, "Shared instance prefix \"Portals/\" is in both IncludedPrefixes and ExcludedPrefixes, so it shares nothing");
         require(lines.size() == 2, "A backslash prefix must be reported as the same entry: " + lines);
 
-        lines = SharedInstanceStartupReport.lines(ASSETS, keyed, new String[] {"Portalz/", "The_Deepworks"},
+        lines = SharedInstanceStartupReport.lines(ASSETS, keyed::contains, new String[] {"Portalz/", "The_Deepworks"},
                 new String[] {"Portals/", "The_Deepworks"}, folder -> false);
         expect(lines, false, "Shared instance assets: none");
         expect(lines, true, "IncludedPrefixes entry \"Portalz/\" matches no installed instance asset");
@@ -154,7 +160,8 @@ public final class SharedInstancePrefixesRegression {
         SharedInstanceConfig.get().setValue(SharedInstanceConfig.EXCLUDED_PREFIXES, SharedInstanceConfig.EXCLUDED_PREFIXES.defaultValue());
         Config<RefixesConfig> config = new Config<>(directory, "config", RefixesConfig.get().getCodec());
         config.load().join();
-        config.save().join();
+        BsonUtil.writeDocument(file, RefixesConfig.get().getCodec().encode(config.get(), new ExtraInfo()))
+                .join();
         return JsonParser.parseString(Files.readString(file)).getAsJsonObject().getAsJsonObject("Runtime")
                 .getAsJsonObject("Features").getAsJsonObject("SharedInstances");
     }

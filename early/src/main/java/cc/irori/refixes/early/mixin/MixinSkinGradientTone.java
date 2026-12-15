@@ -11,14 +11,9 @@ import org.spongepowered.asm.mixin.Shadow;
 @IfHytale("<0.9.0-0")
 @Mixin(CosmeticsModule.class)
 public abstract class MixinSkinGradientTone {
-
     @Shadow
     private CosmeticRegistry registry;
 
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 isValidTexture: a part without textures or a missing gradient set is not valid.
-     */
     @Overwrite
     private boolean isValidTexture(PlayerSkinPart part, String variantId, String textureId) {
         if (part.getGradientSet() != null) {

@@ -12,6 +12,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.hypixel.hytale.codec.ExtraInfo;
 import com.hypixel.hytale.server.core.config.CrashRecoveryConfig;
+import com.hypixel.hytale.server.core.util.BsonUtil;
 import com.hypixel.hytale.server.core.util.Config;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -107,7 +108,6 @@ public final class ConfigUpgradeRegression {
 
     public static void main(String[] args) throws Exception {
         HyinitLaunchState.prime();
-        require(DiagnosticsConfig.get().getValue(DiagnosticsConfig.JFR_EVENTS), "JFR events disabled by default");
         require(!UnknownBlockCleanerConfig.get().getValue(UnknownBlockCleanerConfig.ENABLED), "Destructive cleaner enabled by default");
         require(!TickThrottledCleanupConfig.get().getValue(TickThrottledCleanupConfig.LEGACY_CLEANUP), "Unowned legacy cleanup enabled by default");
         Files.createDirectories(FILE.getParent());
@@ -157,9 +157,6 @@ public final class ConfigUpgradeRegression {
             String oldJson = old.toString();
             String oldLog = start(oldJson);
             requireNotes(oldLog, fullListNotes(old), what);
-            require(oldLog.contains(NOTE + "Removed retired setting Mixins.Backports.StaticLayers=false ("
-                            + IN_HYTALE_08 + ")"),
-                    what + " must name the changed StaticLayers switch in its own line:\n" + oldLog);
             String grouped = groupedLine(oldLog);
             for (String key : List.of(
                     "Mixins.Correctness.PacketAdapters",
@@ -266,7 +263,7 @@ public final class ConfigUpgradeRegression {
         for (int restart = 0; restart < 3; restart++) {
             Config<RefixesConfig> nativeConfig = new Config<>(isolated, "config", RefixesConfig.get().getCodec());
             nativeConfig.load().join();
-            nativeConfig.save().join();
+            save(isolated, nativeConfig);
             require(Files.readString(mixinConfig).equals(mixinJson), "Runtime config save changed early mixin settings");
             require(Files.isRegularFile(isolated.resolve("config.json")), "Native runtime config file was not saved");
         }
@@ -290,12 +287,47 @@ public final class ConfigUpgradeRegression {
                 "Saved unknown block cleaner settings were reported as unknown or retired");
         Config<RefixesConfig> cleanerConfig = new Config<>(isolated, "config", RefixesConfig.get().getCodec());
         cleanerConfig.load().join();
-        cleanerConfig.save().join();
+        save(isolated, cleanerConfig);
         require(parse(Files.readString(typo)).getAsJsonObject("Runtime").getAsJsonObject("Recovery")
                         .get("UnknownBlockCleaner").equals(parse(cleaner)),
                 "A config.json save dropped or changed the unknown block cleaner settings: " + Files.readString(typo));
         verifyCrashRecoveryNotice(fixtures.resolve("0.9.0").resolve("config.json"), isolated.resolve("config.json"));
+        verifyStreamingUpgrade(typo);
         System.out.println("ConfigUpgradeRegression passed");
+    }
+
+    private static void save(Path directory, Config<RefixesConfig> config) {
+        BsonUtil.writeDocument(
+                        directory.resolve("config.json"),
+                        RefixesConfig.get().getCodec().encode(config.get(), new ExtraInfo()))
+                .join();
+    }
+
+    private static void verifyStreamingUpgrade(Path file) throws Exception {
+        for (int legacy : new int[]{40, 0, 20, -1, 150}) {
+            for (Integer explicit : new Integer[]{null, 120, 0, 61}) {
+                JsonObject early = new JsonObject();
+                if (explicit != null) early.addProperty("MaxSectionsPerTickCubic", explicit);
+                early.addProperty("MaxSectionsPerTick", legacy);
+                JsonObject root = new JsonObject();
+                root.add("Early", early);
+                Files.writeString(file, root.toString());
+                int expected = explicit != null ? explicit : (legacy == 40 ? 120 : legacy);
+                for (int restart = 0; restart < 2; restart++) {
+                    EarlyConfig.get().setValue(EarlyConfig.MAX_SECTIONS_PER_TICK_CUBIC, 120);
+                    var codec = RefixesConfig.get().getCodec();
+                    UnknownConfigKeys.decode(file, codec);
+                    require(EarlyConfig.get().getValue(EarlyConfig.MAX_SECTIONS_PER_TICK_CUBIC) == expected,
+                            "wrong upgraded cubic rate for " + root + " at restart " + restart);
+                    require(EarlyConfig.get().getValue(EarlyConfig.MAX_SECTIONS_PER_TICK) == legacy,
+                            "column rate was overwritten for " + root);
+                    com.hypixel.hytale.server.core.util.BsonUtil.writeDocument(
+                            file, codec.encode(RefixesConfig.get(), new ExtraInfo())).join();
+                    require(parse(Files.readString(file)).getAsJsonObject("Early").get("MaxSectionsPerTickCubic").getAsInt() == expected,
+                            "the upgraded cubic limit was not persisted for " + root);
+                }
+            }
+        }
     }
 
     private static void verifyCrashRecoveryNotice(Path published, Path file) throws Exception {

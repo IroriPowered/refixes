@@ -4,5 +4,6 @@ private static final HytaleServer INSTANCE=new HytaleServer();
 public volatile HytaleServerConfig config=new HytaleServerConfig();
 public static HytaleServer get() {return INSTANCE;}
 public HytaleServerConfig getConfig() {return config;}
-public boolean isShuttingDown() {return false;}
+public boolean shuttingDown;
+public boolean isShuttingDown() {return shuttingDown;}
 }

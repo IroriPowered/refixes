@@ -4,9 +4,7 @@ import com.hypixel.hytale.server.core.entity.damage.DamageDataComponent;
 import java.time.Duration;
 import java.time.Instant;
 
-// Each world runs its own clock, so combat timestamps move with an entity onto the clock of the world it joins.
 public final class CombatClock {
-
     private CombatClock() {}
 
     public static void rebase(DamageDataComponent data, Instant sourceNow, Instant targetNow) {

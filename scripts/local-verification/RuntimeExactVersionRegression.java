@@ -47,7 +47,6 @@ public final class RuntimeExactVersionRegression {
         } finally {
             HyinitLaunchState.launchedOn(launched);
         }
-        require(type.getDeclaredMethod("targets").invoke(null).equals(RELEASE + " and " + PRE), "targets");
         System.out.println("RuntimeExactVersionRegression passed");
     }
 

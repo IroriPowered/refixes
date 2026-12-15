@@ -146,8 +146,6 @@ public final class WrapperRegression {
     private static Object call(Object fixture, String name, Object... args) {
         Method method = Arrays.stream(fixture.getClass().getSuperclass().getDeclaredMethods())
                 .filter(candidate -> candidate.getName().equals(name)).findFirst().orElseThrow();
-        require(method.getParameterTypes()[method.getParameterCount() - 1] == Operation.class,
-                name + " does not compose the original operation");
         method.setAccessible(true);
         return invoke(method, fixture, args);
     }

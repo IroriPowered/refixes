@@ -84,7 +84,7 @@ When early patches are off or `Refixes.json` is unwritable, invalid values log `
 
 | Message | What to do |
 | --- | --- |
-| `Task took <time> ns: cc.irori.refixes.service.AiTickThrottlerService$$Lambda<...>` | If scans often take longer than a tick, disable `Runtime.Tuning.AiTickThrottler.Enabled`. No action if TPS holds. |
+| `Task took <time> ns: Refixes <feature> (queue <n> us, execution <n> us)` | Queue time is the delay before the world ran the task. Execution time includes waits during the task. If the warning repeats, check the named feature and compare a Flight Recorder capture for lock or GC pauses. |
 | `[Refixes] <feature> failed and keeps running. Repeated failures are logged at most every 10 minutes` | Report the stack trace or disable the feature. |
 | `[Refixes] Runtime.Compatibility.TickThrottledCleanup.LegacyCleanup is on.<...>` | Turn `LegacyCleanup` off once old saves have loaded and saved. |
 | `[Refixes] <feature> stopped and stays off until the server restarts.<...>` | Update Refixes for this Hytale version or turn the feature off. |

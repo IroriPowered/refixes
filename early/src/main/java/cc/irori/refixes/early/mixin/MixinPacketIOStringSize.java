@@ -9,11 +9,6 @@ import org.spongepowered.asm.mixin.Overwrite;
 @IfHytale("<0.9.0-0")
 @Mixin(PacketIO.class)
 public abstract class MixinPacketIOStringSize {
-
-    /**
-     * @author Refixes
-     * @reason Hytale 0.9.0-pre.1 fix: a high surrogate counts 4 bytes only with a following low surrogate.
-     */
     @Overwrite
     public static int utf8ByteLength(@Nonnull String s) {
         int len = 0;

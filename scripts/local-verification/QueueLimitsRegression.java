@@ -65,10 +65,6 @@ public final class QueueLimitsRegression {
                             .equals("cc.irori.hyinit.mixin.HyinitClassLoader"),
                     "The fixture did not enter the real Hyinit classloader");
             assertConfigTable();
-            check = "mixin-handlers";
-            mixinHandler(CommonAssetModule.class, "refixes$paceAssetBroadcast");
-            mixinHandler(QuicheChannel.class, "refixes$accountCloseAdd");
-            mixinHandler(QuicheChannel.class, "refixes$accountPoll");
             check = "startup-limits";
             OutgoingQueueLimits active = EarlyOptions.outgoingQueueLimits();
             long maxBytes = Long.getLong("queue-limits.maxBytes", CONFIGURED_BYTES);

@@ -1,7 +1,6 @@
 package local.hyinit.verify;
 
 import com.hypixel.hytale.builtin.audio.systems.MusicEmitterSystems;
-import com.hypixel.hytale.component.Holder;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.math.util.ChunkUtil;

@@ -257,6 +257,11 @@ public final class CompatibilityProbe {
             SharedInstanceStorageRegression.runWithRegistry(SectionBackoffRegression.fixtureStore());
             PluginManifestRegression.assertPatched(server);
             FluidSerializeRegression.run();
+            SectionMemoryRegression.run();
+            EntityReuseRegression.run();
+            if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinFlockSensorGate")) FlockGateRegression.run();
+            if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinEffectRefreshSync")) EffectRefreshRegression.run();
+            if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinImageBuilderExistingTerrain")) WorldMapRetryRegression.run();
             JsonObject result = new JsonObject();
             result.addProperty("status", "setup-verified");
             result.addProperty("refixesRuntimePlugin", plugins.getFirst().getIdentifier().toString());

@@ -1,6 +1,5 @@
 package local.ai;
 
-import com.hypixel.hytale.component.ComponentType;
 import com.hypixel.hytale.component.Holder;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
@@ -8,8 +7,6 @@ import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.math.vector.Rotation3f;
 import com.hypixel.hytale.server.core.HytaleServer;
 import com.hypixel.hytale.server.core.ShutdownReason;
-import com.hypixel.hytale.server.core.command.system.CommandManager;
-import com.hypixel.hytale.server.core.console.ConsoleSender;
 import com.hypixel.hytale.server.core.entity.Frozen;
 import com.hypixel.hytale.server.core.entity.UUIDComponent;
 import com.hypixel.hytale.server.core.entity.entities.Player;
@@ -25,8 +22,6 @@ import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import com.hypixel.hytale.server.core.universe.world.storage.GetChunkFlags;
 import com.hypixel.hytale.server.npc.NPCPlugin;
-import com.hypixel.hytale.server.npc.components.StepComponent;
-import com.hypixel.hytale.server.npc.role.support.MarkedEntitySupport;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -38,7 +33,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
-import org.joml.Vector3d;
 
 public final class Driver {
     static final List<String> OUT = new ArrayList<>();
@@ -167,8 +161,9 @@ public final class Driver {
     static void prepareHordeSections() throws Exception {
         int cx = ChunkUtil.chunkCoordinate(px), cz = ChunkUtil.chunkCoordinate(pz);
         int sy = ChunkUtil.chunkCoordinate(GROUND);
+        int distance = Integer.getInteger("ai.hordeDistance", 2);
         List<CompletableFuture<?>> futures = new ArrayList<>();
-        for (int dx = 6; dx <= 12; dx++)
+        for (int dx = distance - 1; dx <= distance + 5; dx++)
             for (int dz = -4; dz <= 4; dz++)
                 for (int y = sy - 1; y <= sy + 1; y++)
                     futures.add(w.getChunkStore().getChunkSectionReferenceAsync(
@@ -225,7 +220,7 @@ public final class Driver {
     static void horde() throws Exception {
         prepareHordeSections();
         int count = Integer.getInteger("ai.hordeCount", 100);
-        int distance = Integer.getInteger("ai.hordeDistance", 7);
+        int distance = Integer.getInteger("ai.hordeDistance", 2);
         int duration = Integer.getInteger("ai.hordeMeasureMs", 20000);
         String role = System.getProperty("ai.hordeRole", "Trork_Warrior");
         List<Ref<EntityStore>> refs = new ArrayList<>();

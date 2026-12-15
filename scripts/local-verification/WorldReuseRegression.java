@@ -26,11 +26,6 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-/**
- * Removes an indexed storage world with DeleteOnRemove while its thread is held after the shutdown hook, so the folder deletion stays
- * deferred, makes a new world with the same name, places a block in it and checks that the folder and the block
- * survive the deferred deletion of the old world.
- */
 public final class WorldReuseRegression {
     private static final String WORLD = "refixes-world-reuse";
     private static final String MARKER = "Rock_Stone";

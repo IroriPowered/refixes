@@ -91,6 +91,22 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             toggle("Optimizations", "RepulsionTicker", false, "MixinRepulsionTicker"),
             toggle("Optimizations", "RepulsionNeighbors", false, "MixinRepulsionNeighbors"),
             toggle("Optimizations", "DefaultMovementResistance", false, "MixinDefaultMovementResistance"),
+            toggle(
+                    "Optimizations",
+                    "FlockSensorGate",
+                    false,
+                    "MixinFlockSensorGate",
+                    "MixinFlockSensorGateLeave",
+                    "MixinFlockSensorGateSpawn",
+                    "MixinEntityFilterFlockAccess"),
+            toggle(
+                    "Optimizations",
+                    "GeneratorAllocations",
+                    false,
+                    "MixinCountedPixelContainerSingleton",
+                    "MixinBiomeDistanceStageLoops",
+                    "MixinBiomeDistanceStageLoops$Counter",
+                    "MixinBiomeDistanceStageLoops$Entries"),
             destructive(
                     toggle("Optimizations", "CodecMetadata", true, "MixinCodecMetadata"),
                     "changes codec metadata handling while data is saved and loaded"),
@@ -100,6 +116,23 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     false,
                     "MixinPacketHandlerAssetParts",
                     "MixinCachedPacketAccess"),
+            toggle("Optimizations", "SectionPacketCacheRelease", false, "MixinSectionPacketCacheRelease"),
+            toggle("Optimizations", "TickingBitsTrim", false, "MixinBlockSectionTickingBitsTrim"),
+            toggle(
+                    "Optimizations",
+                    "EffectRefreshSync",
+                    false,
+                    "MixinEffectRefreshSync",
+                    "MixinLivingEntityEffectResend"),
+            toggle(
+                    "Optimizations",
+                    "EntityUpdateReuse",
+                    false,
+                    "MixinEntityViewerReuse",
+                    "MixinEntityViewerReuse$EntityBinding",
+                    "MixinEntityViewerReuse$ComponentBinding",
+                    "MixinEntityUpdateReuse",
+                    "MixinSendPacketsReuse"),
             toggle("Diagnostics", "HytaleServer", true, "MixinHytaleServer"),
             toggle("Diagnostics", "PatchCounters", false),
             toggle("Tuning", "ChunkStreaming", false, "MixinPlayerChunkTrackerSystems", "MixinPlayerViewRadius"),
@@ -112,9 +145,18 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                             "MixinWorldMapTrackerMissingTerrainV08",
                             "MixinWorldMapImageTrackerMissingTerrain",
                             "MixinChunkGridExistingTerrainV08"),
-                    "only reads chunks that already exist for the world map and never generates or rewrites them"),
+                    "lets the map load or generate surface sections of existing chunk columns"),
+            toggle(
+                    "Tuning",
+                    "CubicVerticalRadius",
+                    false,
+                    "MixinChunkTrackerVerticalRadius",
+                    "MixinSphereSpiralIteratorVertical"),
             toggle("Tuning", "TickWait", true, "MixinTickSleep"),
             toggle("Tuning", "PathfindingLimits", false, "MixinAStarLimits"),
+            using(
+                    toggle("Tuning", "QuicInitialCongestionWindow", false, "MixinQuicheListenerCongestionWindow"),
+                    "MixinQuicheNativeAccess"),
             additive(
                     toggle(
                             "Features",
@@ -336,7 +378,9 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     "MixinReadOnlyChunkUnload",
                     "MixinReadOnlySectionUnload",
                     "MixinReadOnlySectionStashV08",
-                    "MixinReadOnlySectionStashCopyV08"),
+                    "MixinReadOnlySectionStashCopyV08",
+                    "MixinSectionStashSaveV08",
+                    "MixinChunkSectionStashV08"),
             toggle("Correctness", "FluidSectionSerializeLock", true, "MixinFluidSectionSerializeLock"),
             toggle("Correctness", "DespawnSystem", true, "MixinDespawnSystem"),
             toggle("Correctness", "CommandBuffer", true, "MixinCommandBuffer"),
@@ -519,6 +563,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
         JsonObject runtimeConfig = readConfig(RUNTIME_CONFIG_PATH);
         try {
             EarlyOptions.initializeOutgoingQueueLimits(runtimeConfig);
+            EarlyOptions.setQuicInitialCongestionWindowPackets(QuicInitialCongestionWindow.fromConfig(runtimeConfig));
         } catch (IllegalStateException failure) {
             throw new IllegalStateException(RUNTIME_CONFIG_PATH + ": " + failure.getMessage(), failure);
         }
@@ -527,7 +572,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
         Set<String> required = runtimeDependencies(runtimeConfig);
         Map<String, String> unmet = new LinkedHashMap<>();
         JsonObject effective = withoutUnmetDependencies(config, unmet);
-        Set<String> selected = without(selection(effective, required, Set.of()), unavailable);
+        Set<String> selected = selection(effective, required, Set.of(), unavailable);
         Map<String, List<String>> skipped = Map.of();
         boolean sameMinor = relation == HytaleLine.Relation.NEWER_SAME_MINOR;
         if (unchangedOnly) {
@@ -547,10 +592,14 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                 if (toggleEnabled(effective, toggle)
                         && !toggleMixins(toggle, required).isEmpty()) switches++;
             }
-            selected = without(selection(effective, required, skipped.keySet()), unavailable);
+            selected = selection(effective, required, skipped.keySet(), unavailable);
             printUnchanged(versionLabel, switches, skipped);
         }
         enabledMixins = selected;
+        long initialCwnd = EarlyOptions.quicInitialCongestionWindowPackets();
+        if (initialCwnd > 0L && !selected.contains("MixinQuicheListenerCongestionWindow"))
+            warn(QuicInitialCongestionWindow.KEY + "=" + initialCwnd + " does nothing on this start because"
+                    + " Mixins.Tuning.QuicInitialCongestionWindow is not applied.");
         EarlyOptions.setMixinSelection(selected);
         EarlyOptions.setPatchCounters(toggleEnabled(config, "Diagnostics", "PatchCounters"));
         EarlyOptions.setVersionGate(
@@ -710,12 +759,15 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
         return mixins;
     }
 
-    private static Set<String> selection(JsonObject config, Set<String> required, Set<String> skipped) {
+    private static Set<String> selection(
+            JsonObject config, Set<String> required, Set<String> skipped, Set<String> unavailable) {
         Set<String> enabled = new HashSet<>();
         for (MixinToggle toggle : activeToggles) {
             if (toggleEnabled(config, toggle) && !skipped.contains(path(toggle)))
                 enabled.addAll(toggleMixins(toggle, required));
         }
+        enabled.removeAll(unavailable);
+        if (!enabled.contains("MixinSavableSaveInterval")) enabled.remove("MixinRandomTickSaveScope");
         return Set.copyOf(enabled);
     }
 

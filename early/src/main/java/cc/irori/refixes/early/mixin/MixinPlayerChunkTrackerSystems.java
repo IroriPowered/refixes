@@ -1,6 +1,7 @@
 package cc.irori.refixes.early.mixin;
 
 import cc.irori.refixes.early.EarlyOptions;
+import cc.irori.refixes.early.util.ChunkStreamingCaps;
 import com.hypixel.hytale.component.AddReason;
 import com.hypixel.hytale.component.Holder;
 import com.hypixel.hytale.component.Store;
@@ -21,7 +22,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(PlayerChunkTrackerSystems.AddSystem.class)
 public class MixinPlayerChunkTrackerSystems {
-
     @Unique
     private static final Set<ChunkTracker> refixes$rateApplied =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
@@ -41,8 +41,9 @@ public class MixinPlayerChunkTrackerSystems {
         if (refixes$rateApplied.add(chunkTracker)) {
             PlayerRef playerRef = holder.getComponent(PlayerRef.getComponentType());
             chunkTracker.setMaxSectionsPerSecond(refixes$maxSectionsPerSecond(playerRef));
-            chunkTracker.setMaxSectionsPerTick(EarlyOptions.MAX_SECTIONS_PER_TICK.get());
         }
+        ChunkStreamingCaps.applyMaxSectionsPerTick(
+                chunkTracker, store.getExternalData().getWorld().getChunkStore().getLoader());
 
         Player player = holder.getComponent(Player.getComponentType());
         if (player != null) {

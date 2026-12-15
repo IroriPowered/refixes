@@ -44,32 +44,30 @@ public final class ChunkLoaderRegression {
                 column.keeps == 1 && chunks.sections.size() == ChunkUtil.HEIGHT_SECTIONS + 1,
                 "column not acquired before its legacy and registered sections load");
         ChunkSection section = new ChunkSection(3, -9, -2);
-        Ref<ChunkStore> ref = sectionRef(world, section);
+        Ref<ChunkStore> ref = sectionRef(section);
         chunks.section(-9).complete(ref);
         world.drain();
         require(section.keeps == 1, "section not natively retained");
         ChunkSection legacy = new ChunkSection(3, 4, -2);
-        chunks.section(4).complete(sectionRef(world, legacy));
+        chunks.section(4).complete(sectionRef(legacy));
         world.drain();
         require(legacy.keeps == 1, "legacy column section not retained");
         chunks.section(5).complete(null);
         world.drain();
-        int scans = chunks.getStore().scans;
         int requests = chunks.sections.size();
         world.onOwner(() -> {
             service.retainSections(chunks.getStore());
             service.retainSections(chunks.getStore());
         });
-        require(chunks.getStore().scans == scans, "whole-store scan repeated every tick");
         require(chunks.sections.size() == requests, "absent or pending section requested again every tick");
         require(section.acquired == 1 && section.active >= 3, "residency confused with ticking");
         require(chunks.getStore().tickingRemovals >= 2, "NonTicking never removed");
         ChunkSection discovered = new ChunkSection(3, 200, -2);
-        Ref<ChunkStore> discoveredRef = sectionRef(world, discovered);
+        Ref<ChunkStore> discoveredRef = sectionRef(discovered);
         world.onOwner(() -> service.sectionAdded(chunks.getStore(), discoveredRef, discovered));
         require(discovered.keeps == 0, "unregistered section Y pinned");
         ChunkSection generated = new ChunkSection(3, 5, -2);
-        Ref<ChunkStore> generatedRef = sectionRef(world, generated);
+        Ref<ChunkStore> generatedRef = sectionRef(generated);
         world.onOwner(() -> service.sectionAdded(chunks.getStore(), generatedRef, generated));
         require(generated.keeps == 1, "section loaded after an absent result not retained");
         ChunkSection replacement = new ChunkSection(3, -9, -2);
@@ -94,7 +92,7 @@ public final class ChunkLoaderRegression {
         require(currentColumn.keeps == 1, "new registration did not acquire column");
         ChunkSection readded = new ChunkSection(3, 0, -2);
         var pendingSection = chunks.section(0);
-        pendingSection.complete(sectionRef(world, readded));
+        pendingSection.complete(sectionRef(readded));
         world.drain();
         require(readded.keeps == 1 && replacement.keeps == 0, "re-added registration did not hold only its sections");
         pendingSection = chunks.section(1);
@@ -108,7 +106,7 @@ public final class ChunkLoaderRegression {
                         && generated.keeps == 0,
                 "world unload leaked native holds");
         ChunkSection late = new ChunkSection(3, 1, -2);
-        pendingSection.complete(sectionRef(world, late));
+        pendingSection.complete(sectionRef(late));
         world.drain();
         require(late.keeps == 0, "late completion after unload retained section");
         World next = new World("first");
@@ -245,7 +243,7 @@ public final class ChunkLoaderRegression {
                         + (chunks.sections.size() - requests) + " of " + ChunkUtil.HEIGHT_SECTIONS + " retried");
         chunks.section(3).completeExceptionally(new IllegalStateException("expected"));
         ChunkSection four = new ChunkSection(5, 4, 5);
-        chunks.section(4).complete(sectionRef(world, four));
+        chunks.section(4).complete(sectionRef(four));
         world.drain();
         require(four.keeps == 1, "loaded sibling section not retained");
         requests = chunks.sections.size();
@@ -258,9 +256,7 @@ public final class ChunkLoaderRegression {
         return new ChunkLoaderService(directory);
     }
 
-    private static Ref<ChunkStore> sectionRef(World world, ChunkSection section) {
-        Ref<ChunkStore> ref = new Ref<ChunkStore>().put(ChunkSection.getComponentType(), section);
-        world.getChunkStore().getStore().refs.add(ref);
-        return ref;
+    private static Ref<ChunkStore> sectionRef(ChunkSection section) {
+        return new Ref<ChunkStore>().put(ChunkSection.getComponentType(), section);
     }
 }

@@ -21,7 +21,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(World.class)
 public abstract class MixinWorldOwnershipV08 {
-
     @Shadow
     private AtomicBoolean alive;
 
@@ -99,7 +98,6 @@ public abstract class MixinWorldOwnershipV08 {
                 init = refixes$init;
             }
         }
-        // stopAfter holds stopLock here, and shutting down the world map waits for its thread, so release outside it.
         CompletableFuture<?> initDone =
                 init == null ? CompletableFuture.completedFuture(null) : init.handle((ignored, error) -> null);
         return initDone.thenRunAsync(this::refixes$releaseGenerators);

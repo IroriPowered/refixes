@@ -40,9 +40,8 @@ public final class Net {
     public static final ConcurrentHashMap<Long, Long> ENTERED = new ConcurrentHashMap<>();
 
     public static final LongAdder[] SET_CHUNK = adders(), ABSENT = adders(), RAW = adders(), WIRE = adders(), DEEP9 = adders();
-    public static final LongAdder COLUMN_PACKETS = new LongAdder(), COLUMN_RAW = new LongAdder(), COLUMN_WIRE = new LongAdder();
-    public static final LongAdder OTHER_PACKETS = new LongAdder(), OTHER_RAW = new LongAdder(), OTHER_WIRE = new LongAdder();
-    public static final LongAdder UNLOADED_SECTIONS = new LongAdder(), UNLOADED_COLUMNS = new LongAdder();
+    public static final LongAdder COLUMN_PACKETS = new LongAdder(), COLUMN_WIRE = new LongAdder();
+    public static final LongAdder OTHER_WIRE = new LongAdder();
     public static final LongAdder DUP_SECTION_SENDS = new LongAdder();
 
     public static final ConcurrentHashMap<Long, Boolean> KIND = new ConcurrentHashMap<>();
@@ -57,17 +56,11 @@ public final class Net {
     public static final AtomicLong ENCODE_ERRORS = new AtomicLong();
     public static final AtomicLong MAX_QUEUE = new AtomicLong();
 
-    public static final long[] BUCKETS = {50, 100, 250, 500, 1000, 2000, 4000, 8000, 16000, 32000, 64000, Long.MAX_VALUE};
-    public static final AtomicLong[][] LAT = new AtomicLong[NL][BUCKETS.length];
     public static final LongAdder[] LAT_SUM_MS = adders(), LAT_N = adders();
 
     public static volatile boolean measuring = false;
 
     public static final ConcurrentHashMap<Integer, java.util.concurrent.ConcurrentLinkedQueue<Integer>> LAT_SAMPLES = new ConcurrentHashMap<>();
-
-    static {
-        for (int i = 0; i < NL; i++) for (int j = 0; j < BUCKETS.length; j++) LAT[i][j] = new AtomicLong();
-    }
 
     static LongAdder[] adders() {
         LongAdder[] a = new LongAdder[NL];
@@ -202,22 +195,18 @@ public final class Net {
                 if (u.sections != null) {
                     for (int i = 0; i + 2 < u.sections.length; i += 3) {
                         Set<Integer> s = CLIENT.get(col(u.sections[i], u.sections[i + 2]));
-                        if (s != null && s.remove(u.sections[i + 1])) UNLOADED_SECTIONS.increment();
+                        if (s != null) s.remove(u.sections[i + 1]);
                     }
                 }
                 if (u.columns != null) {
                     for (int i = 0; i + 1 < u.columns.length; i += 2) {
-                        Set<Integer> s = CLIENT.remove(col(u.columns[i], u.columns[i + 1]));
-                        UNLOADED_COLUMNS.increment();
-                        if (s != null) UNLOADED_SECTIONS.add(s.size());
+                        CLIENT.remove(col(u.columns[i], u.columns[i + 1]));
                     }
                 }
                 Q.add(new Item(p, type, K_OTHER, -1, 0, false));
             } else if (type == UnloadChunk.class) {
                 UnloadChunk u = p instanceof CachedPacket<?> cp ? UnloadChunk.toObject(segment(cp)) : (UnloadChunk) p;
-                Set<Integer> s = CLIENT.remove(col(u.chunkX, u.chunkZ));
-                UNLOADED_COLUMNS.increment();
-                if (s != null) UNLOADED_SECTIONS.add(s.size());
+                CLIENT.remove(col(u.chunkX, u.chunkZ));
                 Q.add(new Item(p, type, K_OTHER, -1, 0, false));
             } else if (type == UpdateWorldMap.class) {
                 UpdateWorldMap u = p instanceof CachedPacket<?> cp ? UpdateWorldMap.toObject(segment(cp)) : (UpdateWorldMap) p;
@@ -259,19 +248,11 @@ public final class Net {
         Long t0 = ENTERED.get(key(x, y, z));
         if (t0 != null && measuring) {
             long ms = (now - t0) / 1_000_000L;
-            int b = 0;
-            while (ms > BUCKETS[b]) b++;
-            LAT[layer][b].incrementAndGet();
             LAT_SUM_MS[layer].add(ms);
             LAT_N[layer].increment();
             var q = LAT_SAMPLES.computeIfAbsent(layer, k -> new java.util.concurrent.ConcurrentLinkedQueue<>());
             if (LAT_N[layer].sum() < 200_000) q.add((int) Math.min(ms, Integer.MAX_VALUE));
         }
-    }
-
-    public static boolean has(int x, int y, int z) {
-        Set<Integer> s = CLIENT.get(col(x, z));
-        return s != null && s.contains(y);
     }
 
     static void encodeLoop() {
@@ -320,15 +301,8 @@ public final class Net {
                             WIRE[layer].add(wire / n);
                         }
                     }
-                    case K_COLUMN -> {
-                        COLUMN_RAW.add(raw);
-                        COLUMN_WIRE.add(wire);
-                    }
-                    default -> {
-                        OTHER_PACKETS.increment();
-                        OTHER_RAW.add(raw);
-                        OTHER_WIRE.add(wire);
-                    }
+                    case K_COLUMN -> COLUMN_WIRE.add(wire);
+                    default -> OTHER_WIRE.add(wire);
                 }
             } catch (Throwable t) {
                 ENCODE_ERRORS.incrementAndGet();

@@ -52,6 +52,7 @@ public final class WorldPolicyTransferRegression {
         testInvalidReferenceFails();
         testCancellationBeforeAttachment();
         testSourceBarrierAndSingleDestinationTask();
+        testRetryCleanup();
         testTimeoutAndLateTasks();
         testShutdownWithoutSchedulerProgress();
         testDuplicateRefusalAndReferenceChange();
@@ -88,16 +89,38 @@ public final class WorldPolicyTransferRegression {
         fixture.scheduler.poll();
         require(!result.isDone() && fixture.player.getReference() == fixture.reference, "waiting must preserve source ownership");
         require(fixture.sourceQueue.size() == 1 && fixture.destinationQueue.isEmpty(), "only a source-owner barrier may be queued first");
+        require(fixture.scheduler.active() == 0, "stalled source must not keep a timer active");
         fixture.scheduler.poll();
         require(fixture.sourceQueue.size() == 1, "stalled source must have at most one barrier");
         fixture.detach();
         require(fixture.attaches.get() == 0, "a detached reference must not attach before the source-owner barrier");
         fixture.sourceQueue.removeFirst().run();
+        require(fixture.scheduler.active() == 0, "stalled destination must not keep a timer active");
         fixture.scheduler.poll();
         require(fixture.sourceQueue.isEmpty() && fixture.destinationQueue.size() == 1, "pending destination work must not create more barriers");
         fixture.destinationQueue.removeFirst().run();
         require(result.join() == fixture.player && fixture.attaches.get() == 1, "native attach must run exactly once on the destination owner");
         require(fixture.scheduler.active() == 0, "handoff must cancel retry timers");
+    }
+
+    private static void testRetryCleanup() throws Exception {
+        for (String outcome : List.of("cancel", "shutdown", "reject")) {
+            Fixture fixture = new Fixture();
+            CompletableFuture<PlayerRef> result = fixture.start(fixture.attach());
+            fixture.scheduler.poll();
+            fixture.scheduler.reject = outcome.equals("reject");
+            fixture.sourceQueue.removeFirst().run();
+            if (!fixture.scheduler.reject) {
+                require(fixture.scheduler.active() == 1 && fixture.sourceQueue.isEmpty(), "still attached must wait for one retry");
+                if (outcome.equals("cancel")) require(result.cancel(false), "retry must remain cancellable");
+                else WorldPolicyTransfer.closeWorld(fixture.source);
+            }
+            failed(result);
+            require(fixture.scheduler.active() == 0 && pendingCount() == 0, "retry must be released on " + outcome);
+            fixture.detach();
+            fixture.scheduler.poll();
+            require(fixture.sourceQueue.isEmpty() && fixture.destinationQueue.isEmpty(), "failed retry must not queue work");
+        }
     }
 
     private static void testTimeoutAndLateTasks() throws Exception {
@@ -118,7 +141,7 @@ public final class WorldPolicyTransferRegression {
         attached.drain();
         failed(stillAttached);
         require(attached.player.getReference() == attached.reference && attached.attaches.get() == 0, "overdue source barrier must fail only while the player is still attached");
-        require(attached.scheduler.active() == 0 && pendingCount() == 0, "timeout must cancel recurring work and release the transfer");
+        require(attached.scheduler.active() == 0 && pendingCount() == 0, "timeout must cancel retries and release the transfer");
         Fixture delayedSource = new Fixture();
         CompletableFuture<PlayerRef> sourceDelayed = delayedSource.start(delayedSource.attach(), 30);
         delayedSource.scheduler.poll();
@@ -311,7 +334,11 @@ public final class WorldPolicyTransferRegression {
         }
 
         void poll() {
-            List.copyOf(tasks).stream().filter(task -> task.recurring && !task.isDone()).forEach(task -> task.command.run());
+            for (Task task : List.copyOf(tasks)) {
+                if (task.isDone()) continue;
+                task.command.run();
+                if (!task.recurring) task.complete(null);
+            }
         }
 
         long active() {

@@ -10,9 +10,25 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class ServiceLoopRegression {
     public static void main(String[] args) throws Exception {
+        worldWarningIdentifiesService();
         queuedWorkStopsFeature();
         queuedFailureKeepsFeature();
         System.out.println("ServiceLoopRegression passed");
+    }
+
+    private static void worldWarningIdentifiesService() {
+        AtomicInteger calls = new AtomicInteger();
+        ServiceLoop loop = ServiceLoop.schedule("Test radius", calls::incrementAndGet, null, 60000, 60000);
+        try {
+            Runnable task = loop.guard(calls::incrementAndGet);
+            task.run();
+            require(calls.get() == 1, "guard did not run exactly once");
+            String diagnostic = task.toString();
+            require(diagnostic.contains("Test radius") && diagnostic.matches(".*queue [0-9]+ us, execution [0-9]+ us.*"),
+                    "world warning lost the feature or attributed queue delay to execution: " + diagnostic);
+        } finally {
+            loop.cancel();
+        }
     }
 
     private static void queuedWorkStopsFeature() throws Exception {
@@ -25,8 +41,10 @@ public final class ServiceLoopRegression {
         loop.set(ServiceLoop.schedule(
                 "Queued linkage regression",
                 () -> {
+                    ServiceLoop current = loop.get();
+                    if (current == null) return;
                     steps.incrementAndGet();
-                    worldQueue.add(ServiceLoop.guard(loop.get(), () -> {
+                    worldQueue.add(ServiceLoop.guard(current, () -> {
                         throw new NoSuchMethodError("World.missing()");
                     }));
                     queued.countDown();
@@ -65,8 +83,10 @@ public final class ServiceLoopRegression {
         loop.set(ServiceLoop.schedule(
                 "Queued failure regression",
                 () -> {
+                    ServiceLoop current = loop.get();
+                    if (current == null) return;
                     ran.countDown();
-                    ServiceLoop.guard(loop.get(), () -> {
+                    ServiceLoop.guard(current, () -> {
                         throw new IllegalStateException("expected");
                     }).run();
                 },

@@ -67,8 +67,8 @@ Hytale 0.9 includes the fixes marked **0.8 only**. The optional fixes in this se
 - `OutgoingQueueLimits` disconnects Quiche clients that stop reading the main, chunk or world map stream.
 - `ChunkSectionFences` can delay updates during a backlog.
 - `StorageOrdering` adds a second save pass when a world stops. With `DeleteOnRemove`, recreating a world with that name waits up to 30 seconds for the deletion.
-- `ChunkSaveConcurrency` prevents memory exhaustion during exploration. Lighting, block tick and random tick changes such as spreading grass can wait up to five seconds after the last save started, so a crash can lose them. With `BlockChangeSaving` off, nothing waits. Slow disks can increase memory use during saves. With the switch off, [raise the save limit](/mod/refixes/configuration#hytale-settings-without-a-patch) if unsaved sections pile up.
-- `ReadOnlyChunkUnload` sections return as generated even when the column stays loaded.
+- `ChunkSaveConcurrency` limits concurrent saves during exploration. Lighting, block tick and random tick changes such as spreading grass can wait until [`BackgroundSaveWaitSeconds`](/mod/refixes/configuration#early-patches) (5 by default) after the last save started, so a crash can lose them. With `BlockChangeSaving` off, the next local lighting update can mark the section for an immediate save. Slow disks can increase memory use during saves. With the switch off, [raise the save limit](/mod/refixes/configuration#hytale-settings-without-a-patch) if unsaved sections pile up.
+- With `ReadOnlyChunkUnload`, read-only sections return as generated even when the column stays loaded. On Hytale 0.8.2, if `SaveNewChunks` is off in a writable world, a failed first load can retry from the generated terrain while the column is still loaded.
 
 ## Optimizations
 
@@ -80,10 +80,20 @@ Hytale 0.9 includes the fixes marked **0.8 only**. The optional fixes in this se
 | `RepulsionTicker` | `false` | Reuses entity repulsion buffers. |
 | `RepulsionNeighbors` | `false` | Skips sorting neighbors without changing their push. |
 | `DefaultMovementResistance` | `false` | Shares one default movement resistance for NPC pushes. |
+| `FlockSensorGate` | `false` | Skips eligible flock searches when every NPC in the world is already in a flock. Sensor visualization uses the normal search. |
+| `GeneratorAllocations` | `false` | Cuts garbage from the biome distance pass of `HytaleGenerator` worlds without changing the terrain. |
 | `CodecMetadata` | `true` | Reduces memory allocated for metadata during saves and loads. |
 | `AssetPartSnapshotSharing` | `false` | Reuses identical asset packets across joining clients at the cost of comparing every byte. |
+| `SectionPacketCacheRelease` | `false` | Frees each section's cached chunk, fluid and environment packet after it is built, so the copies do not stay in memory. Players who see a section again cause it to be serialized again. |
+| `TickingBitsTrim` | `false` | Frees oversized block ticking buffers after 300 idle block ticks (10 seconds at 30 TPS). Sections with blocks waiting for neighbors keep their buffers. |
+| `EffectRefreshSync` | `false` | Sends fewer timer refreshes of hidden effects that NPCs renew while active. |
+| `EntityUpdateReuse` | `false` | Reuses each player's entity update containers instead of allocating new ones every tick. |
 
 `AssetPartSnapshotSharing` has not been benchmarked.
+
+`EffectRefreshSync` reduces repeated timer extensions for hidden effects. Shorter timers, removals and visible effects still use Hytale's normal updates. Fewer updates do not necessarily mean a similar reduction in network traffic because repeated data compresses well.
+
+`EntityUpdateReuse` replaces each player's concurrent update map with a plain one and keeps up to 4096 emptied updates per player. It stays inactive, with a warning, if Hytale's standard parallel ticking check is enabled. Plugins can still queue entity updates from other threads. Those updates are held and applied in order on the player's world thread just before that tick's entity packet is built. They do not throw "Entity is not visible!" and are discarded if the entity is gone, in another world or no longer visible by then, or if the player changes world first. Up to 65,536 updates can wait per player, and further ones are dropped with a warning at most once a minute. Plugins that read or change a viewer's update map directly are not covered.
 
 ## Tuning
 
@@ -92,26 +102,28 @@ Hytale 0.9 includes the fixes marked **0.8 only**. The optional fixes in this se
 | Key | Default | Description |
 |-----|---------|-------------|
 | `ChunkStreaming` | `false` | Applies [section send limits and generation radius](/mod/refixes/configuration#early-patches). |
-| `WorldMapExistingTerrain` | `false` | Maps only chunks with all eight neighbors present, without generating terrain or changing fixed-area maps. |
+| `WorldMapExistingTerrain` | `false` | Draws the map from existing chunk columns only and does not generate new ones. A tile stays black until its column and the eight around it have generated, so the outer edge of generated terrain is not drawn. The map can still load or generate the surface sections of those columns. In a world that does not save its chunks, a column that unloads while its tile is being drawn can generate again. A refresh keeps the old tile until the new image arrives. Fixed-area maps are unchanged. |
+| `CubicVerticalRadius` | `false` | In worlds that load single sections (RocksDB storage with a cubic generator, such as Flat, Void and CubicTest), limits each player's view to [`Early.CubicVerticalRadius`](/mod/refixes/configuration#early-patches) sections above and below, for loading, unloading and generation. |
 | `TickWait` | `true` | Reduces CPU use between world ticks unless the host sleeps imprecisely. |
 | `PathfindingLimits` | `false` | Applies the per-search `Early.Pathfinding*` limits. |
+| `QuicInitialCongestionWindow` | `false` | Applies [`Early.QuicInitialCongestionWindowPackets`](/mod/refixes/configuration#quic-congestion-window) to new QUIC connections. |
 
-Send rates apply at join. Rates set with `/chunk maxsendrate` persist across world changes.
+Send rates apply at join. The per-tick limit follows the storage of each world the player enters. Rates set with `/chunk maxsendrate` persist across world changes, unless the per-tick value equals the limit Refixes last applied.
 
 ## Measured effect
 
-Tests on Hytale 0.8.1 and 0.9.0-pre.1.1 compared Refixes defaults with no Refixes, 8 to 12 runs each. NPC tests used a flat world with one simulated player and repulsion on every NPC. Stock Hytale does not do this, so treat repulsion results as upper bounds. Flight tests moved one player at 13 blocks per second. Your results depend on players, terrain, NPCs and mods.
+These are historical measurements on Hytale 0.8.1 and 0.9.0-pre.1.1, not a comparison of the two server versions. The initial tests used different hosts, 8 to 12 runs each. The NPC scene used one simulated player, repulsion on every NPC and a flat world with buried grass that kept changing to dirt. These results include that extra work. Flight tests moved one player at 13 blocks per second.
 
 | Change with Refixes | 250 NPCs, repulsion and saving | Flight, radius 12 |
 | --- | --- | --- |
 | World thread CPU | -34% to -38% | -33% to -39% |
-| World busy time | +16.5% on 0.8.1, unchanged on 0.9.0-pre.1.1 | -3.7% on 0.8.1, unchanged on 0.9.0-pre.1.1 |
+| World busy time | Varied by host (see below) | -3.7% in the 0.8.1 runs |
 | Process CPU | -13% to -15% | -6% |
 | World thread allocation | Unchanged | +11% |
 | Process allocation | +25% to +26% | Not reported |
 | GC pause time | Not reported | Unchanged |
 
-Flight lighting CPU and generated columns did not change.
+In a follow-up with only the surface layer covered in grass, both server versions ran on the same host. Refixes defaults reduced world thread CPU by 41% on 0.8.1 and 46% on 0.9.0-pre.1.1, but increased time spent working inside each tick by 13% and 6% respectively. The CPU saved between ticks outweighed that increase. The size of the tradeoff depends on how quickly the CPU returns to full speed after sleeping.
 
 In 20-minute flights, memory after GC stayed flat with `ChunkSaveConcurrency`. Without it, memory reached 3.6 to 3.8 GB with tens of thousands of unsaved sections. In the radius 12 flight with the switch off, at 95% confidence:
 
@@ -123,7 +135,7 @@ In 20-minute flights, memory after GC stayed flat with `ChunkSaveConcurrency`. W
 | Process CPU | -3.5% | -2.5% |
 | World thread allocation | -8.2% | -8.7% |
 
-In single-switch tests on an earlier Hytale build, `TickWait` saved CPU only with players present. Ticks took about 0.3 ms longer, world busy time rose 5.9% to 8.0% and lighting CPU rose 5.9% at radius 24. `WorldMapExistingTerrain` raised lighting CPU 47.3% at radius 12 and 73.0% at radius 24.
+In flights at radius 12 through two Hytale Generator regions on 0.9.0-pre.1.1, the server generated about 40% fewer columns per second with `WorldMapExistingTerrain`. The map covered less terrain beyond the player's view. This is a generation rate, not a CPU saving.
 
 ## Features
 
@@ -203,7 +215,7 @@ These switches support `config.json` features without enabling them. Without its
 | `HytaleServer` | `true` | Warns when the runtime Refixes plugin is not enabled. |
 | `PatchCounters` | `false` | Counts patch activity since server start for `/patchcounters`. |
 
-`/patchcounters` requires `hytale.command.refixes.patchcounters`. It shows each counted switch's state, times reached and times it changed the outcome. Counts do not measure time saved. Only `SpawnManagerRecalc`, `RepulsionTicker`, `RepulsionNeighbors`, `DefaultMovementResistance`, `CodecMetadata`, `AssetPartSnapshotSharing`, `WorldMapExistingTerrain`, `TickWait`, `PathfindingLimits` and `ChunkSaveQueueOrder` have counters.
+`/patchcounters` requires `hytale.command.refixes.patchcounters`. It shows each counted switch's state, times reached and times it changed the outcome. Counts do not measure time saved. Counters cover `SpawnManagerRecalc`, `RepulsionTicker`, `RepulsionNeighbors`, `DefaultMovementResistance`, `FlockSensorGate`, `GeneratorAllocations`, `CodecMetadata`, `AssetPartSnapshotSharing`, `EffectRefreshSync`, `EntityUpdateReuse`, `WorldMapExistingTerrain`, `CubicVerticalRadius`, `TickWait`, `PathfindingLimits` and `ChunkSaveQueueOrder`.
 
 ## Experimental
 
@@ -218,4 +230,4 @@ Test on a copy first. The [soft limits](/mod/refixes/configuration#early-patches
 ## Known issues
 
 - **A crash during a world transfer can lose or duplicate an NPC.** `Mixins.Correctness.WorldTransfer` handles refused transfers, not crashes. Each world saves separately, so the NPC can end up in neither or both. Vanilla Hytale has the same gap.
-- **Ticks can take longer on Hytale 0.8.1.** With 250 NPCs, repulsion and saving, defaults raised tick P99 10.9%, to 7.5 ms, along with the busy time in [Measured effect](#measured-effect). Turning `TickWait` off recovers part of it, about 6.7% busy time on an earlier build. Hytale 0.9.0-pre.1.1 shows an 11% to 14% lower tick P99.
+- **Ticks can take longer with `TickWait` on.** If the server has spare CPU but individual ticks often run late, compare `TickWait` on and off on the same machine with the same players and world. See [Measured effect](#measured-effect).

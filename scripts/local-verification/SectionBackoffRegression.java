@@ -92,7 +92,7 @@ public final class SectionBackoffRegression {
             throw new AssertionError("Failed column must not yield a successful section future");
         }
         if (pump) {
-            assertRetryAfterBackoff(chunkStore, world, flags, pump, future);
+            assertRetryAfterBackoff(chunkStore, world, flags, future);
         }
         assertLockHandoff();
         System.out.println("[LocalVerify] ChunkStore section-backoff deadlock regression PASS");
@@ -153,7 +153,7 @@ public final class SectionBackoffRegression {
     }
 
     static void assertRetryAfterBackoff(
-            ChunkStore chunkStore, World world, int flags, boolean pump, CompletableFuture<?> failed)
+            ChunkStore chunkStore, World world, int flags, CompletableFuture<?> failed)
             throws Exception {
         Object chunks = fieldValue(ChunkGrid.class, chunkStore, "chunks");
         chunks.getClass()
@@ -168,9 +168,7 @@ public final class SectionBackoffRegression {
         }
         long deadline = System.nanoTime() + JOIN_MS * 1_000_000L;
         while (!retry.isDone() && System.nanoTime() < deadline) {
-            if (pump) {
-                drainWorld(world);
-            }
+            drainWorld(world);
             Thread.sleep(10L);
         }
         if (!retry.isDone()) {
@@ -277,9 +275,9 @@ public final class SectionBackoffRegression {
         Class<?> columnStateClass = Class.forName(
                 "com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid$ChunkLoadState");
         long index = ChunkUtil.indexChunk(chunkX, chunkZ);
-        Constructor<?> ctor = columnStateClass.getDeclaredConstructors()[0];
+        Constructor<?> ctor = columnStateClass.getDeclaredConstructor(long.class);
         ctor.setAccessible(true);
-        Object columnState = ctor.getParameterCount() == 0 ? ctor.newInstance() : ctor.newInstance(index);
+        Object columnState = ctor.newInstance(index);
 
         Class<?> loadStateClass = Class.forName(
                 "com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid$LoadState");

@@ -15,11 +15,8 @@ import java.util.Map;
 import java.util.Set;
 
 public class IdleWorldPauseService {
-
     private volatile Object owner;
     private final boolean mixinOwner = Early.hasMixins("MixinWorldPauseOwner");
-    // Without MixinWorldPauseOwner: worlds this service paused, by World identity, with the generation that paused
-    // them.
     private final Map<World, Object> claims = Collections.synchronizedMap(new IdentityHashMap<>());
     private volatile ChunkLoaderService chunkLoaderService;
     private ServiceLoop task;
@@ -68,7 +65,9 @@ public class IdleWorldPauseService {
         Object generation = owner;
         if (!mixinOwner) {
             synchronized (claims) {
-                claims.keySet().removeIf(world -> worldsByName.get(world.getName()) != world || !world.isPaused());
+                claims.keySet()
+                        .removeIf(world -> worldsByName.get(world.getName().toLowerCase(Locale.ROOT)) != world
+                                || !world.isPaused());
             }
         }
         ChunkLoaderService chunkLoaders = chunkLoaderService;
@@ -139,10 +138,6 @@ public class IdleWorldPauseService {
         }
     }
 
-    /**
-     * Value check for the fallback: the world counts as paused by this generation while it is still paused. Once
-     * anyone unpauses it, the claim is dropped, so a later foreign pause is never undone.
-     */
     private boolean isPausedBy(World world, Object generation) {
         Object claim = claims.get(world);
         if (claim == null) return false;
@@ -154,7 +149,6 @@ public class IdleWorldPauseService {
     }
 
     private static final class Owned {
-
         private static void restore(Object generation) {
             for (World world : Universe.get().getWorlds().values()) {
                 if (!(world instanceof WorldPauseOwnerAccess access)) continue;
