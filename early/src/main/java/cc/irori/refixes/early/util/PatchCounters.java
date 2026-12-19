@@ -23,7 +23,7 @@ public final class PatchCounters {
             "default resistance lookups",
             "shared config returned");
     public static final Counter FLOCK_SENSOR_GATE = new Counter(
-            "FlockSensorGate", "MixinFlockSensorGate", "flock join searches", "skipped with every NPC in a flock");
+            "FlockSensorGate", "MixinFlockSensorGate", "flock join searches", "skipped with no in-range nonmember");
     public static final Counter GENERATOR_ALLOCATIONS = new Counter(
             "GeneratorAllocations",
             "MixinCountedPixelContainerSingleton",

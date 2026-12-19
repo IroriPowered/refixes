@@ -6,7 +6,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-// UpdateModule.performUpdateCheck() now support external auth
 @Mixin(UpdateModule.class)
 public class MixinUpdateModule {
 

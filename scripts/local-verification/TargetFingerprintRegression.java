@@ -232,6 +232,14 @@ public final class TargetFingerprintRegression {
         Map<?, ?> sameMinorRecovery = (Map<?, ?>) skipped.invoke(null, recovery, Set.of(), Map.of(), true);
         require(sameMinorRecovery.keySet().equals(union(defaultDestructive, "Mixins.Recovery.CorruptSectionReset")),
                 "Recovery switches stay target-only on the same minor version: " + sameMinorRecovery);
+        JsonObject flock = JsonParser.parseString("""
+                {"Mixins":{"Optimizations":{"FlockSensorGate":true}}}
+                """).getAsJsonObject();
+        for (boolean sameLine : new boolean[] {false, true}) {
+            Map<?, ?> other = (Map<?, ?>) skipped.invoke(null, flock, noRuntime, Map.of(), sameLine);
+            require(other.containsKey("Mixins.Optimizations.FlockSensorGate"),
+                    "native flock filter and range assumptions require a built-for version");
+        }
     }
 
     private static Set<String> union(Set<String> set, String element) {

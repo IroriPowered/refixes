@@ -10,20 +10,16 @@ public class AiTickThrottlerConfig extends Configuration<AiTickThrottlerConfig> 
             new ConfigurationKey<>("Enabled", ConfigField.BOOLEAN, false);
     public static final ConfigurationKey<AiTickThrottlerConfig, Integer> UPDATE_INTERVAL_MS =
             new ConfigurationKey<>("UpdateIntervalMs", ConfigField.INTEGER, 150);
-    // 0 disables the budget.
     public static final ConfigurationKey<AiTickThrottlerConfig, Integer> MAX_CYCLE_MS =
             new ConfigurationKey<>("MaxCycleMs", ConfigField.INTEGER, 30);
 
     public static final ConfigurationKey<AiTickThrottlerConfig, Integer> SCAN_SHARDS =
             new ConfigurationKey<>("ScanShards", ConfigField.INTEGER, 1);
 
-    // NPCs within this chunk distance get full tick rate (~64 blocks)
     public static final ConfigurationKey<AiTickThrottlerConfig, Integer> NEAR_CHUNKS =
             new ConfigurationKey<>("NearChunks", ConfigField.INTEGER, 2);
-    // NPCs within this chunk distance get mid tick rate (~128 blocks)
     public static final ConfigurationKey<AiTickThrottlerConfig, Integer> MID_CHUNKS =
             new ConfigurationKey<>("MidChunks", ConfigField.INTEGER, 4);
-    // NPCs within this chunk distance get far tick rate (~192 blocks)
     public static final ConfigurationKey<AiTickThrottlerConfig, Integer> FAR_CHUNKS =
             new ConfigurationKey<>("FarChunks", ConfigField.INTEGER, 6);
 

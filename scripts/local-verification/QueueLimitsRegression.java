@@ -7,6 +7,7 @@ import cc.irori.refixes.early.OutgoingQueueLimits;
 import cc.irori.refixes.early.duck.QuicheQueueOwner;
 import cc.irori.refixes.early.util.NettyQueueBudget;
 import cc.irori.refixes.early.util.QuicheQueueBudget;
+import cc.irori.refixes.early.util.SetupAssetPacing;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -15,9 +16,12 @@ import com.hypixel.hytale.lib.quiche.QuicheChannel;
 import com.hypixel.hytale.lib.quiche.QuicheNative;
 import com.hypixel.hytale.protocol.NetworkChannel;
 import com.hypixel.hytale.protocol.ToClientPacket;
+import com.hypixel.hytale.protocol.ToServerPacket;
 import com.hypixel.hytale.protocol.io.PacketIO;
 import com.hypixel.hytale.protocol.io.PacketStatsRecorder;
 import com.hypixel.hytale.server.core.asset.common.CommonAssetModule;
+import com.hypixel.hytale.server.core.io.PacketHandler;
+import com.hypixel.hytale.server.core.io.ProtocolVersion;
 import com.hypixel.hytale.server.core.io.netty.NettyUtil;
 import com.hypixel.hytale.server.core.io.netty.PacketArrayEncoder;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -39,10 +43,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
@@ -483,6 +490,26 @@ public final class QueueLimitsRegression {
             require(fixture.budget.overflowed(), "Quiche admitted the first write above its configured byte cap");
             require(fixture.queued().equals(expected), "A Quiche overflow packet reached the packet queue");
             require(!fixture.channel.isWritable(), "Quiche remained writable after a hard overflow");
+            check = "quiche-overflow-setup-drain";
+            require(fixture.channel.isActive(), "The test must delay transport teardown");
+            PacketHandler owner = new PacketHandler(fixture.channel, new ProtocolVersion(0)) {
+                @Override public String getIdentifier() { return "queue-drain"; }
+                @Override public void accept(ToServerPacket packet) { throw new AssertionError("Unexpected input"); }
+            };
+            var entered = new CompletableFuture<Void>();
+            var work = SetupAssetPacing.continueOnWorker(owner, CompletableFuture.completedFuture(owner), handler -> {
+                entered.complete(null);
+                SetupAssetPacing.awaitDrain(handler);
+            });
+            entered.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            try {
+                work.get(2, TimeUnit.SECONDS);
+                throw new AssertionError("An overflowed setup resumed sending assets");
+            } catch (ExecutionException failed) {
+                require(failed.getCause() instanceof CancellationException, "Unexpected setup error: " + failed.getCause());
+            } catch (TimeoutException timeout) {
+                throw new AssertionError("Setup waited for teardown after hard overflow", timeout);
+            }
         }
     }
 

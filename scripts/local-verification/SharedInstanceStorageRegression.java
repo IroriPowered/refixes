@@ -139,7 +139,26 @@ public final class SharedInstanceStorageRegression {
             throw new AssertionError("Retry and skipped retry must each receive exactly one inline callback");
         }
         backend.assertRemovalsKeepStoredData((IChunkSaver.Cubic) storage);
+        assertRefusedWritesForwarded();
         System.out.println("[LocalVerify] SharedInstanceStorage saveSection callback regression PASS");
+    }
+
+    private static void assertRefusedWritesForwarded() throws Exception {
+        Method refusesWrites;
+        try {
+            refusesWrites = IChunkSaver.class.getMethod("refusesWrites");
+        } catch (NoSuchMethodException absentBeforePre2) {
+            return;
+        }
+        RecordingSaver backend = new SharedInstanceStorageRegressionV08();
+        Object storage = new SharedInstanceStorage(backend, null);
+        if (Boolean.TRUE.equals(refusesWrites.invoke(storage))) {
+            throw new AssertionError("SharedInstanceStorage refused writes although its saver accepts them");
+        }
+        backend.refusesWrites = true;
+        if (!Boolean.TRUE.equals(refusesWrites.invoke(storage))) {
+            throw new AssertionError("SharedInstanceStorage hides that its saver refuses writes");
+        }
     }
 
     public static void runWithRegistry(Store<ChunkStore> chunkStore) throws Exception {
@@ -264,6 +283,7 @@ public final class SharedInstanceStorageRegression {
         final AtomicReference<CompletableFuture<Void>> entityRaw = new AtomicReference<>();
         volatile EntitySection lastEntitySection;
         volatile boolean throwNext;
+        volatile boolean refusesWrites;
 
         abstract void assertRemovalsKeepStoredData(IChunkSaver.Cubic storage);
 
@@ -274,6 +294,10 @@ public final class SharedInstanceStorageRegression {
             if (removeCalls.get() != 0) {
                 throw new AssertionError(operation + " reached the backend: " + removeCalls.get());
             }
+        }
+
+        public boolean refusesWrites() {
+            return refusesWrites;
         }
 
         @Override

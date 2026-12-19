@@ -125,7 +125,9 @@ public final class Net {
     }
 
     static MemorySegment segment(CachedPacket<?> cp) throws IllegalAccessException {
-        ByteBuf b = (ByteBuf) cachedBytesF.get(cp);
+        Object bytes = cachedBytesF.get(cp);
+        if (bytes instanceof byte[] array) return MemorySegment.ofArray(array);
+        ByteBuf b = (ByteBuf) bytes;
         return MemorySegment.ofArray(b.array()).asSlice(b.arrayOffset() + b.readerIndex(), b.readableBytes());
     }
 

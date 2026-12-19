@@ -3,6 +3,7 @@ package local.refixes.policy;
 import static local.hyinit.verify.RegressionRunner.require;
 
 import cc.irori.hyinit.LoaderDiagnostics;
+import cc.irori.refixes.early.EarlyOptions;
 import cc.irori.refixes.version.HytaleLine;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -48,6 +49,7 @@ public final class PolicyMixinConfigRegression {
         runInWorkingDirectory("missing");
         runInWorkingDirectory("mapping");
         runInWorkingDirectory("explicit");
+        runInWorkingDirectory("adaptive");
         runInWorkingDirectory("storage-dependency");
         runInWorkingDirectory("transfer-dependency");
         runInWorkingDirectory("misplaced-runtime");
@@ -140,6 +142,7 @@ public final class PolicyMixinConfigRegression {
             case "policy" -> verifyPolicyAndSerialization(config);
             case "mapping" -> verifyMapping();
             case "explicit" -> verifyExplicitSelection(config);
+            case "adaptive" -> verifyAdaptiveStreaming(config);
             case "storage-dependency" -> verifyDependency(config,
                     "{\"Mixins\":{\"Features\":{\"SharedInstances\":true,\"SharedInstanceStorage\":false}}}",
                     "Mixins.Features.SharedInstances", "Mixins.Features.SharedInstanceStorage", "MixinInstancesPlugin");
@@ -346,6 +349,43 @@ public final class PolicyMixinConfigRegression {
         require(Files.readString(config.resolveSibling("config.json")).equals(runtimeConfig), "early bootstrap must not rewrite native runtime config");
         require(saved.getAsJsonObject("Experimental").get("PathfindingBudget").getAsBoolean(), "pathfinding budget intent must survive serialization");
         require(!saved.getAsJsonObject("Correctness").get("MountPlugin").getAsBoolean(), "explicit false intent must survive serialization");
+    }
+
+    private static void verifyAdaptiveStreaming(Path config) throws Exception {
+        Class<?> type = Class.forName(PLUGIN);
+        Object plugin = type.getConstructor().newInstance();
+        Method load = type.getMethod("onLoad", String.class);
+        Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
+        var adaptive = List.of("MixinAdaptiveTracker", "MixinAdaptiveWorld", "MixinAdaptivePing");
+        load.invoke(plugin, MIXIN_PACKAGE);
+        for (String mixin : adaptive)
+            require(!applies(plugin, apply, mixin), "adaptive streaming must be off by default: " + mixin);
+
+        Files.writeString(config, """
+                {"Mixins":{"Tuning":{"AdaptiveChunkStreaming":true}}}
+                """);
+        load.invoke(plugin, MIXIN_PACKAGE);
+        for (String mixin : adaptive)
+            require(applies(plugin, apply, mixin), "adaptive streaming must select " + mixin);
+        require(!applies(plugin, apply, "MixinPlayerChunkTrackerSystems"), "adaptive streaming selected fixed limits");
+        require(EarlyOptions.adaptiveBounds() == null, "adaptive streaming must wait for runtime settings");
+        EarlyOptions.ADAPTIVE_MIN_SECTIONS_PER_SECOND.setSupplier(() -> 600);
+        EarlyOptions.setAvailable(true);
+        require(EarlyOptions.adaptiveBounds() == null, "an inverted rate range must not activate default limits");
+        EarlyOptions.ADAPTIVE_INITIAL_SECTIONS_PER_SECOND.setSupplier(() -> 700);
+        EarlyOptions.setAvailable(true);
+        var bounds = EarlyOptions.adaptiveBounds();
+        require(bounds != null && bounds.minimum() == 600 && bounds.start() == 700,
+                "valid custom rates must reach the adaptive controller");
+
+        Files.writeString(config, """
+                {"Mixins":{"Tuning":{"AdaptiveChunkStreaming":true,"ChunkStreaming":true}}}
+                """);
+        load.invoke(plugin, MIXIN_PACKAGE);
+        EarlyOptions.setAvailable(true);
+        require(applies(plugin, apply, "MixinPlayerChunkTrackerSystems") && applies(plugin, apply, "MixinPlayerViewRadius"),
+                "adaptive streaming must not displace either fixed hook");
+        require(EarlyOptions.adaptiveBounds() == null, "fixed streaming must retain exclusive control of the limits");
     }
 
     private static void verifyMisplacedRuntime(Path config) throws Exception {

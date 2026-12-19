@@ -80,11 +80,12 @@ public final class VersionTableRegression {
         order("0.8.0", HytaleLine.Relation.TARGET, "0.8.0", "0.8.0.1");
         order("0.8.0", HytaleLine.Relation.OLDER, "0.8.0-pre.8", "0.8.0-pre.1", "0.7.7", "0.6.0-pre.13.1");
         order("0.8.0", HytaleLine.Relation.NEWER_SAME_MINOR, "0.8.1", "0.8.1-pre.1", "0.8.70");
+        order("0.8.2", HytaleLine.Relation.NEWER_SAME_MINOR, "0.8.3");
         order("0.8.0", HytaleLine.Relation.NEWER_MINOR, "0.9.0-pre.1", "0.9.0", "1.0.0");
-        order("0.9.0-pre.1.1", HytaleLine.Relation.TARGET, "0.9.0-pre.1.1", "0.9.0-pre.1.2");
-        order("0.9.0-pre.1.1", HytaleLine.Relation.OLDER, "0.8.0", "0.9.0-pre.0", "0.9.0-pre.1");
-        order("0.9.0-pre.1.1", HytaleLine.Relation.NEWER_SAME_MINOR, "0.9.0-pre.2", "0.9.0", "0.9.1");
-        order("0.9.0-pre.1.1", HytaleLine.Relation.NEWER_MINOR, "0.10.0-pre.1", "1.0.0");
+        order("0.9.0-pre.2", HytaleLine.Relation.TARGET, "0.9.0-pre.2", "0.9.0-pre.2.1");
+        order("0.9.0-pre.2", HytaleLine.Relation.OLDER, "0.8.0", "0.9.0-pre.0", "0.9.0-pre.1", "0.9.0-pre.1.1");
+        order("0.9.0-pre.2", HytaleLine.Relation.NEWER_SAME_MINOR, "0.9.0-pre.3", "0.9.0", "0.9.1");
+        order("0.9.0-pre.2", HytaleLine.Relation.NEWER_MINOR, "0.10.0-pre.1", "1.0.0");
         order("0.8.0", HytaleLine.Relation.UNKNOWN, null, "unknown", "0.8", "0.8.1-beta", "0.8.99999999999", " 0.8.0");
         require(HytaleLine.minor("0.9.0-pre.1").equals("0.9"), "the minor version of 0.9.0-pre.1 is 0.9");
         System.out.println("PASS Hytale version table");

@@ -4,7 +4,7 @@ order: 1
 published: true
 ---
 
-Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/refixes/installing-refixes#settings-files). Cleaner, throttler and idle settings require `Enabled` in their section.
+Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/refixes/installing-refixes#settings-files). The unknown block cleaner, AI tick throttler, idle player handler and idle world pause do nothing until `Enabled` is `true` in their section.
 
 ## Early Patches
 
@@ -13,6 +13,7 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 | Settings | Required switch in [Patches](/mod/refixes/patches) |
 | --- | --- |
 | `MaxSections*`, `UnloadDistanceOffset` | `Mixins.Tuning.ChunkStreaming` |
+| `Adaptive*` | `Mixins.Tuning.AdaptiveChunkStreaming` |
 | `VanillaKeepSpawnLoaded` | `Mixins.Features.OriginRetention` |
 | `CubicVerticalRadius` | `Mixins.Tuning.CubicVerticalRadius` |
 | Per-search limits | `Mixins.Tuning.PathfindingLimits` |
@@ -28,6 +29,11 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 | `MaxSectionsPerSecondLocal` | `2560` | Sections per second for a local player. |
 | `MaxSectionsPerTick` | `40` | Sections per player per tick for column storage. |
 | `MaxSectionsPerTickCubic` | `120` | Sections per player per tick in worlds whose storage loads each section on its own, such as RocksDB. |
+| `AdaptiveMinSectionsPerSecond` | `120` | Lowest adaptive rate for a remote player, in sections per second. |
+| `AdaptiveInitialSectionsPerSecond` | `360` | Starting rate and temporary ceiling when the client reports a high packet queue. |
+| `AdaptiveMaxSectionsPerSecond` | `2400` | Highest adaptive rate for a remote player, in sections per second. |
+| `AdaptiveMaxSectionsPerTick` | `80` | Maximum sections per remote player per tick. |
+| `AdaptiveBusyTickThresholdMs` | `25` | World tick busy time in milliseconds at which to reduce the rate. |
 | `VanillaKeepSpawnLoaded` | `true` | Keeps column X 0, Z 0 and sections 0 to 9 loaded. |
 | `UnloadDistanceOffset` | `4` | Extra chunks beyond view radius for pending generation, not unloading. |
 | `CubicVerticalRadius` | `4` | Sections kept above and below the player in worlds that load single sections. A small part of the next layer is loaded ahead of movement. `0` or at least the view radius keeps the full sphere. |
@@ -42,7 +48,11 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 
 **Upgrading `ChunkStreaming`.** If `MaxSectionsPerTickCubic` is missing, a `MaxSectionsPerTick` value other than the old default `40` also applies to cubic storage, including `0`. Set both limits explicitly to use different values. To keep a cap of `40` everywhere, set the cubic limit to `40` too.
 
-**`BackgroundSaveWaitSeconds`** trades crash recovery for fewer writes. Raising it from `5` to `15` reduced disk writes by 12% in three-minute flights at view radius 12 on Hytale 0.8.1 and 0.9.0-pre.1.1. It also left more recent grass spread unsaved after a crash. Player and plugin edits marked for a normal save bypass this delay. It is not a deadline for writes to reach disk.
+**`AdaptiveChunkStreaming`.** In `Refixes.json`, turn on `Mixins.Tuning.AdaptiveChunkStreaming` and leave `Mixins.Tuning.ChunkStreaming` off. Fixed limits take priority if both are on. Set the five `Early.Adaptive*` values in `config.json` to positive integers with `AdaptiveMinSectionsPerSecond` no higher than `AdaptiveInitialSectionsPerSecond` and the initial rate no higher than `AdaptiveMaxSectionsPerSecond`. `AdaptiveMaxSectionsPerTick` cannot exceed `238609294`. An invalid combination disables adaptive streaming for that start and logs a warning instead of substituting defaults.
+
+**`BackgroundSaveWaitSeconds`.** In RocksDB worlds, a section changed only by lighting, block ticks or random ticks (such as spreading grass) is not saved again until `BackgroundSaveWaitSeconds` (5 by default) have passed since its previous save started. Such a change is therefore written at most about that long after it happens, and it is lost if the server process is killed before then. In kill tests on RocksDB worlds (Refixes 0.10.4, Hytale 0.8.2 and 0.9.0-pre.1.1, 10 trials per case), grass was made to spread in a section that had just been saved, and the server was killed 2 to 20 seconds after the spread began. With the default 5 seconds, a kill after 6, 9 or 12 seconds left most of the grass on disk in every trial, where 15 seconds lost all of it in every trial. A kill after 2 or 4 seconds lost all of it with either setting, and a kill after 20 seconds kept nearly all of it with either setting. Hytale alone does not mark such a section for saving and kept none of the grass in any trial at any tested delay.
+
+The main world of a fresh server uses RocksDB. The wait does not apply to worlds that name the storage `Hytale`, which stock instance and portal worlds do. Older worlds keep the storage their world config names. In a 3-minute flight at view radius 12 on RocksDB, `15` against `5` wrote about 12% less to disk (-11.8% [-13.6, -10.0] on Hytale 0.9.0-pre.1.1, -12.4% [-15.6, -9.2] on 0.8.2, 3 runs per arm, one player, 4 GB heap). Player and plugin edits marked for a normal save bypass this delay. The wait limits when a save starts. It does not guarantee when the data reaches disk.
 
 **`ExternalAuthFile`** is plain text with owner-only permissions and is not encrypted. Leave empty to write nothing.
 
@@ -62,24 +72,24 @@ Per-tick limits are soft. Searches cost the role's requested expansion limit eac
 
 ### Outgoing packet queues
 
-`Early` requires `Mixins.Correctness.OutgoingQueueLimits` for these settings. Limits apply per connection. Exceeding one disconnects the player. Raising limits uses more memory without increasing speed.
+These `Early` settings need `Mixins.Correctness.OutgoingQueueLimits`. Each limit counts per player connection. A player who exceeds one is disconnected. On Quiche the log shows `Outgoing packet queue limit exceeded for <connection id>`. On Netty QUIC it shows `[Refixes-Early] Outgoing packet queue <limit> limit exceeded: pendingBytes=<n><...>`. Higher limits let more data wait in memory for a slow player. They do not send faster.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `OutgoingQueueMaxBytes` | `67108864` | Estimated queued bytes, 64 MiB by default, minimum `2621453` when enabled. |
+| `OutgoingQueueMaxBytes` | `67108864` | Estimated queued bytes, 64 MiB by default. `1` to `2621452` is raised to `2621453`. `0` means no limit. |
 | `OutgoingQueueMaxPackets` | `65536` | Queued packets. |
 | `OutgoingQueueBroadcastWaitMs` | `120000` | Milliseconds an asset broadcast waits per asset for a player's queue to drain. |
 | `OutgoingQueueBroadcastStallMs` | `30000` | Milliseconds a broadcast waits for a player who reads nothing. |
 
-Smaller positive byte limits rise to one asset part with a startup warning. Invalid values stop startup whenever early patches apply, even with this switch off.
+A positive `OutgoingQueueMaxBytes` below `2621453` is raised to `2621453` with `[Refixes] Early.OutgoingQueueMaxBytes=<n> is below one asset part, so 2621453 is used. A smaller limit would disconnect every joining player.` Invalid values stop startup whenever early patches apply, even with this switch off.
 
-`0` disables the corresponding limit or check. A zero wait makes asset pack broadcasts count against limits. A player who stops reading can delay reloads for others by about the stall time.
+`0` disables the corresponding limit or check. With `OutgoingQueueBroadcastWaitMs` at `0`, an asset pack broadcast does not wait for slow players, and its packets count against their queue limits, so a slow player can be disconnected during a reload. A player who stops reading can delay reloads for others by about the stall time.
 
 ### QUIC congestion window
 
 `Early.QuicInitialCongestionWindowPackets` requires `Mixins.Tuning.QuicInitialCongestionWindow`. It sets quiche's initial congestion window, in packets, for every new QUIC connection. The default `0` keeps quiche's own value. The JVM option `-Drefixes.quic.initialCwndPackets=N` overrides the setting. An invalid value stops startup whenever early patches apply.
 
-When enabled, the server logs `QuicInitialCongestionWindowPackets=N` on first use. A larger window can speed up setup on high-latency links but sends a larger initial burst. Leave it at `0` unless you have tested your network.
+With the switch on, the server logs `[Refixes-Early] QuicInitialCongestionWindowPackets=<n>: new QUIC connections start with a <n> packet congestion window` once when it starts listening. With `0` it logs `[Refixes-Early] QuicInitialCongestionWindowPackets=0: new QUIC connections keep quiche's default initial congestion window`. A value set while the switch is off logs `[Refixes] QuicInitialCongestionWindowPackets=<n> does nothing on this start because Mixins.Tuning.QuicInitialCongestionWindow is not applied.` A larger window can speed up setup on high-latency links but sends a larger initial burst. Leave it at `0` unless you have tested your network.
 
 ## Unknown Block Cleaner
 
@@ -111,7 +121,7 @@ When enabled, the server logs `QuicInitialCongestionWindowPackets=N` on first us
 
 `Runtime.Tuning.EntityDespawnTimer`
 
-Enable either timer switch to affect new spawns. Items that cannot be picked up are skipped. `0` means permanent.
+Nothing changes until `AddTimerWhenMissing` or `OverrideExistingTimers` is `true`. Then new spawns get the timers below. Items that cannot be picked up are skipped. `0` means permanent.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -154,7 +164,7 @@ With `StepWithoutPlayers` off, NPCs in empty worlds freeze immediately regardles
 
 Falling TPS shrinks the ticking radius from `MaxRadius` toward `MinRadius`. Distant blocks and NPCs stop ticking until TPS recovers. A hot radius set by another plugin becomes the new upper limit.
 
-With `MemoryGuardEnabled`, memory pressure lowers `MaxViewRadius` and lifts it back after recovery. Entity tracking and the clients follow each change, as with `/maxviewradius`. A value set by `/maxviewradius` or another plugin becomes the new baseline. After a restart, `mods/IroriPowered_Refixes/viewradius-restore` restores the baseline only if the saved server radius still matches a reduction made by the guard. If you see a warning about an older restore file, check `MaxViewRadius` in the server config.
+With `MemoryGuardEnabled`, memory pressure lowers `MaxViewRadius` and lifts it back after recovery. Entity tracking and the clients follow each change, as with `/maxviewradius`. A value set by `/maxviewradius` or another plugin becomes the new baseline. After a restart, `mods/IroriPowered_Refixes/viewradius-restore` restores the baseline only if the saved server radius matches a reduction made by the guard. If the log shows `[Refixes] Legacy viewradius-restore lists <saved> without a last applied value. Keeping MaxViewRadius <current>; check it manually`, the file is from an older Refixes. `<saved>` is the radius from before the memory guard lowered it. If `<current>` is not the radius you want, set `MaxViewRadius` in the server config.
 
 Both work without Hyinit. With `Mixins.Compatibility.PlayerRadius` and `Mixins.Compatibility.ServerViewRadius`, Refixes sees every write by another source. Without them, it compares the current value with the value it last set. A write that sets that same value goes unnoticed, so Refixes may change it later.
 
@@ -223,7 +233,7 @@ Loaders keep their column, sections 0 to 9 and sections registered with `/chunkl
 
 ## Shared Instance Worlds
 
-`Runtime.Features.SharedInstances` requires `Mixins.Features.SharedInstances`, `Mixins.Features.SharedInstanceStorage` and `Runtime.Compatibility.ExistingSharedInstances`. Explicit names and instance keys take priority.
+`Runtime.Features.SharedInstances` requires `Mixins.Features.SharedInstances`, `Mixins.Features.SharedInstanceStorage` and `Runtime.Compatibility.ExistingSharedInstances`. If a plugin supplies a world name, Hytale uses that name. Otherwise it uses the asset's `InstanceKey` if present. The sharing lists choose a world name only when neither is set.
 
 **Sharing changes consumable dungeons.** A shared breach reopens the same world with spent loot and enemies. If `ExcludedPrefixes` is `[]`, add `"Portals/"` for fresh breaches.
 
@@ -244,7 +254,7 @@ Use case-sensitive prefixes under `Server/Instances`, such as `Portals/Portals_G
 | `["Portals/"]` | `["Portals/"]` | Nothing, the tie excludes |
 
 - The temple portal opens `Forgotten_Temple_Goblins`, which has its own `InstanceKey`, so Hytale already reuses one temple world and these lists do not affect it.
-- `Regions/` affects `/instances spawn` and instance blocks, not the `Zone3_Taiga1` hub.
+- A `Regions/` prefix affects `/instances spawn` and instance blocks. It does not affect the Zone 3 Taiga portal of the hub. That portal opens the permanent world `zone3_taiga1_world`, which Hytale creates once and keeps.
 
 Saved shared worlds outside the rules load briefly at startup but get no new spawns. They stay on disk until you delete them.
 
@@ -256,7 +266,7 @@ Saved shared worlds outside the rules load briefly at startup but get no new spa
 |-----|---------|-------------|
 | `ExistingSharedInstances` | `true` | Preserves existing shared worlds that Hytale can delete when set to `false`. |
 
-Without `Mixins.Features.SharedInstanceStorage` and with `ResetOnEmpty` off, Refixes warns and keeps only the folders on removal. **Hytale can then delete worlds marked `DeleteOnUniverseStart`.**
+Without `Mixins.Features.SharedInstanceStorage` and with `ResetOnEmpty` off, Refixes logs `[Refixes] Mixins.Features.SharedInstanceStorage is not applied on this start<...>` and keeps only the folders on removal. **Hytale can then delete worlds marked `DeleteOnUniverseStart`.**
 
 ### Saved Throttler Cleanup
 
@@ -297,9 +307,9 @@ Checks run every 5 seconds after the activation delay. `Enabled`, `ShutdownOnDef
 
 **`HaltOnShutdownTimeout` exits with code 1.** It skips remaining saves and shutdown hooks.
 
-For crashes, Hytale uses the world's `CrashRecovery` block. Without one, only the default world uses the server's `Defaults.CrashRecovery`. Dedicated servers reload it unless configured otherwise or deleted on removal.
+When a world crashes, Hytale reads the `CrashRecovery` block of that world's config. A world without the block is not reloaded and stays down. Hytale logs `Removing world exceptionally: <world>` and nothing more. The default world is the exception. Without a block it uses `Defaults.CrashRecovery` of the server config, and on a dedicated server its mode is `Reload` unless you set another. A block without `Mode` also means `Reload`. In `Reload` mode a world with `DeleteOnRemove` is not reloaded, and Hytale logs `Skipping reload of crashed world '<world>' because it is set to delete on remove`.
 
-To keep reloading a world, add `"CrashRecovery": {"Mode": "Reload", "MaxAttempts": 5, "Fallback": "None"}` to its config. **Without `Fallback`, the server shuts down after `MaxAttempts` failed reloads, 3 by default.**
+To keep reloading a world, add `"CrashRecovery": {"Mode": "Reload", "MaxAttempts": 5, "Fallback": "None"}` to its config. **Without `Fallback`, the crash that follows `MaxAttempts` reloads, 3 by default, shuts down the server.** A world that stays up for 5 minutes after a reload starts the count again.
 
 When Hytale reloads a crashed default world, the watchdog reports it with a thread dump. It waits `MaxAttempts` times the sum of `RetryDelaySeconds` and `ThreadTimeoutMs`, 105 seconds with defaults. With `ShutdownOnDefaultWorldCrash` on, it then shuts down the server if the world remains down. Stalls get no reload wait.
 
@@ -311,8 +321,8 @@ Pass these before `-jar`, for example `java -Dhytale.rocksdb.io_threads=8 -jar H
 |----------|---------|-------------|
 | `hytale.rocksdb.io_threads` | `4` | RocksDB chunk loading and saving threads per world. |
 | `hytale.protocol.compressionLevel` | Zstandard's default | Lower outgoing compression saves CPU but costs bandwidth, higher compression does the reverse. |
-| `server.io.netty.eventLoopThreads` | processors times 2 | Network threads for deprecated `QUIC` only, not default `QUICHE`. |
-| `java.util.concurrent.ForkJoinPool.common.parallelism` | processors minus 1 | Parallelism for chunk saves, fluid packets and world generation handoffs. |
+| `server.io.netty.eventLoopThreads` | processors times 2 | Network threads for the deprecated `QUIC` transport only. The default `QUICHE` does not use them. |
+| `java.util.concurrent.ForkJoinPool.common.parallelism` | processors minus 1 | Size of Java's common thread pool. Hytale uses it for the chunk save limit, RocksDB background threads, pregeneration, fluid ticking and the building of chunk packets. |
 
 Raise `hytale.rocksdb.io_threads` if chunk loads lag on fast disks with many scattered players.
 

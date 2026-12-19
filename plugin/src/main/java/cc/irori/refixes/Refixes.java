@@ -241,6 +241,16 @@ public class Refixes extends JavaPlugin {
         EarlyOptions.MAX_SECTIONS_PER_TICK.setSupplier(() -> config.getValue(EarlyConfig.MAX_SECTIONS_PER_TICK));
         EarlyOptions.MAX_SECTIONS_PER_TICK_CUBIC.setSupplier(
                 () -> config.getValue(EarlyConfig.MAX_SECTIONS_PER_TICK_CUBIC));
+        EarlyOptions.ADAPTIVE_MIN_SECTIONS_PER_SECOND.setSupplier(
+                () -> config.getValue(EarlyConfig.ADAPTIVE_MIN_SECTIONS_PER_SECOND));
+        EarlyOptions.ADAPTIVE_INITIAL_SECTIONS_PER_SECOND.setSupplier(
+                () -> config.getValue(EarlyConfig.ADAPTIVE_INITIAL_SECTIONS_PER_SECOND));
+        EarlyOptions.ADAPTIVE_MAX_SECTIONS_PER_SECOND.setSupplier(
+                () -> config.getValue(EarlyConfig.ADAPTIVE_MAX_SECTIONS_PER_SECOND));
+        EarlyOptions.ADAPTIVE_MAX_SECTIONS_PER_TICK.setSupplier(
+                () -> config.getValue(EarlyConfig.ADAPTIVE_MAX_SECTIONS_PER_TICK));
+        EarlyOptions.ADAPTIVE_BUSY_TICK_THRESHOLD_MS.setSupplier(
+                () -> config.getValue(EarlyConfig.ADAPTIVE_BUSY_TICK_THRESHOLD_MS));
         EarlyOptions.CHUNK_UNLOAD_OFFSET.setSupplier(() -> config.getValue(EarlyConfig.UNLOAD_DISTANCE_OFFSET));
         EarlyOptions.CUBIC_VERTICAL_RADIUS.setSupplier(() -> config.getValue(EarlyConfig.CUBIC_VERTICAL_RADIUS));
         EarlyOptions.VANILLA_KEEP_SPAWN_LOADED.setSupplier(
@@ -270,6 +280,16 @@ public class Refixes extends JavaPlugin {
         EarlyOptions.EXTERNAL_AUTH_FILE.setSupplier(() -> config.getValue(EarlyConfig.EXTERNAL_AUTH_FILE));
 
         EarlyOptions.setAvailable(true);
+        if (EarlyOptions.isMixinEnabled("MixinAdaptiveTracker") && EarlyOptions.adaptiveBounds() == null) {
+            if (EarlyOptions.isMixinEnabled("MixinPlayerChunkTrackerSystems")) {
+                LOGGER.atWarning().log("Mixins.Tuning.ChunkStreaming takes precedence over"
+                        + " Mixins.Tuning.AdaptiveChunkStreaming. Only fixed limits apply.");
+            } else {
+                LOGGER.atWarning().log(
+                        "config.json: Invalid Early.Adaptive* limits. AdaptiveChunkStreaming is off."
+                                + " Use positive integers, minimum <= initial <= maximum and at most 238609294 sections per tick.");
+            }
+        }
     }
 
     private void registerComponents() {
@@ -286,7 +306,6 @@ public class Refixes extends JavaPlugin {
         DiagnosticsConfig diagnostics = runtime.getValue(RuntimeConfig.DIAGNOSTICS_CONFIG);
         CompatibilityConfig compatibility = runtime.getValue(RuntimeConfig.COMPATIBILITY_CONFIG);
 
-        // Listeners
         UnknownBlockCleanerConfig cleaner = recovery.getValue(RecoveryConfig.UNKNOWN_BLOCK_CLEANER_CONFIG);
         applyExactVersionFix(
                 "Unknown block cleaner",

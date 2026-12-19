@@ -48,6 +48,7 @@ POLICY_TESTS = (
     ("TargetFingerprintRegression",), ("RuntimeExactVersionRegression",), ("SharedInstancePrefixesRegression",), ("SectionFenceRegression",),
     ("ChunkLoaderPermissionRegression",), ("ServiceLoopRegression",), ("RoleReportsRegression",),
     ("ChunkStreamingCapRegression",), ("GeneratorAllocationsRegression",),
+    ("AdaptivePacingRegression",),
 )
 FINGERPRINTS = "META-INF/hyinit/fingerprints.json"
 SERVER_MAIN = "com/hypixel/hytale/Main.class"
@@ -394,7 +395,29 @@ BACKPORTS = {
     "TriggerEffectAnyY": "triggerAnyY",
     "SkinGradientTone": "skinTone",
     "BrushFluidPlacement": "brushFluid",
+    "ItemPhysicsValues": "itemPhysics",
+    "NPCMountRider": {
+        "mountStuck": "fail: Empty_Role with mount state and no interaction",
+        "mountCrash": "fail: Incorrect store for entity reference during breathing",
+    },
+    "GatewayReturnPoint": "gatewayReturn",
+    "TeleportNetworkId": "teleportNetworkId",
 }
+
+
+def backport_failures(mode, checks, expect_pass):
+    for switch, cases in BACKPORTS.items():
+        if isinstance(cases, str):
+            cases = {cases: None}
+        for check, defect in cases.items():
+            outcome = checks.get(check, "missing")
+            print(f"[backports-{mode}] {switch} ({check}): {outcome}", flush=True)
+            expected = "pass" if expect_pass else defect
+            if expected is None:
+                if not outcome.startswith("fail: "):
+                    yield f"{mode}: {check} {outcome}, expected the bug check to fail"
+            elif outcome != expected:
+                yield f"{mode}: {check} {outcome}, expected {expected}"
 
 
 def backports(ctx):
@@ -402,7 +425,7 @@ def backports(ctx):
         raise Failure("backports needs --assets")
     assets = ctx.args.assets.expanduser().resolve()
     classes = ctx.out / "backport-classes"
-    javac(ctx, "compile-backports", ctx.jars, classes, fixtures(("BackportRegression", "MixinBackportServer")))
+    javac(ctx, "compile-backports", ctx.jars, classes, fixtures(("BackportRegression", "ItemPhysicsRegression", "NPCMountRegression", "MixinBackportServer")))
     helper = ctx.out / "backport-verification.jar"
     probe_jar(classes, helper, "BackportRegression", ["MixinBackportServer"])
     fixed_upstream = not server_version(ctx.server).startswith("0.8.")
@@ -424,11 +447,7 @@ def backports(ctx):
         ctx.phases["backports-" + mode]["checks"] = checks
         ctx.save()
         expect_pass = mode == "on" or fixed_upstream
-        for switch, check in BACKPORTS.items():
-            outcome = checks.get(check, "missing")
-            print(f"[backports-{mode}] {switch} ({check}): {outcome}", flush=True)
-            if outcome != "pass" if expect_pass else not outcome.startswith("fail: "):
-                failures.append(f"{mode}: {check} {outcome}, expected {'pass' if expect_pass else 'the bug check to fail'}")
+        failures.extend(backport_failures(mode, checks, expect_pass))
         if not ctx.args.keep_runtime:
             for name in ("universe", "prefab-cache"):
                 shutil.rmtree(runtime / name, ignore_errors=True)

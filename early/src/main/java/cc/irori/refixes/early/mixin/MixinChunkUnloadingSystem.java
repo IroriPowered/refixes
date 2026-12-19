@@ -11,7 +11,6 @@ import org.spongepowered.asm.mixin.injection.At;
 @Mixin(ChunkUnloadingSystem.class)
 public class MixinChunkUnloadingSystem {
 
-    // Protect spawn chunk at origin (0,0)
     @WrapOperation(
             method = "tryUnload",
             at =

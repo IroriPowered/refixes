@@ -30,7 +30,5 @@ public class RefixesOptions {
             .withRequiredArg()
             .ofType(String.class);
 
-    public static void init() {
-        // triggers class loading / static init
-    }
+    public static void init() {}
 }

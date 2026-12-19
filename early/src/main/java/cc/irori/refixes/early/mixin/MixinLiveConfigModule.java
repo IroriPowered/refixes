@@ -6,7 +6,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-// Skip LiveConfig refresh; flags fall back to local defaults.
 @Mixin(LiveConfigModule.class)
 public class MixinLiveConfigModule {
 

@@ -12,7 +12,6 @@ import org.spongepowered.asm.mixin.injection.At;
 @Mixin(SectionUnloadingSystem.class)
 public class MixinSectionUnloadingSystem {
 
-    // Protect the sections of the spawn column at origin (0,0)
     @WrapOperation(
             method =
                     "tryUnload(ILcom/hypixel/hytale/component/ArchetypeChunk;Lcom/hypixel/hytale/component/CommandBuffer;)V",

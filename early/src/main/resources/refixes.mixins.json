@@ -108,6 +108,9 @@
         "MixinParallelTaskData",
         "MixinPlayerChunkTrackerSystems",
         "MixinPlayerViewRadius",
+        "MixinAdaptiveTracker",
+        "MixinAdaptiveWorld",
+        "MixinAdaptivePing",
         "MixinPlayerRadiusWrites",
         "MixinPluginBaseShutdownAccess",
         "MixinPluginConfigWrites",
@@ -184,8 +187,7 @@
         "MixinRepulsionNeighbors",
         "MixinDefaultMovementResistance",
         "MixinFlockSensorGate",
-        "MixinFlockSensorGateLeave",
-        "MixinFlockSensorGateSpawn",
+        "MixinFlockSearch",
         "MixinEntityFilterFlockAccess",
         "MixinCountedPixelContainerSingleton",
         "MixinBiomeDistanceStageLoops",
@@ -214,6 +216,10 @@
         "MixinTriggerEffectCellKeysDoors",
         "MixinTriggerEffectCellKeysReplace",
         "MixinSkinGradientTone",
-        "MixinBrushFluidPlacement"
+        "MixinBrushFluidPlacement",
+        "MixinItemPhysicsValues",
+        "MixinNPCMountRider",
+        "MixinGatewayReturnPoint",
+        "MixinTeleportNetworkId"
     ]
 }

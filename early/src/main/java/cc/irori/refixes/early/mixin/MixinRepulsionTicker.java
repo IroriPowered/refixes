@@ -9,7 +9,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-// Pools the ReferenceArrayList allocated per entity per tick to reduce GC pressure
 @Mixin(RepulsionSystems.RepulsionTicker.class)
 public class MixinRepulsionTicker {
     @WrapMethod(method = "tick")

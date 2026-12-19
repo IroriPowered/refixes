@@ -314,14 +314,20 @@ public final class SetupAssetPacing {
         }
     }
 
+    private static void requireDrainable(ChannelConnection channel) {
+        if (!channel.isActive()
+                || channel instanceof QuicheQueueOwner owner
+                        && owner.refixes$queueBudget().overflowed()) throw CLOSED;
+    }
+
     public static void awaitDrain(PacketHandler handler) {
         if (OWNER.get() != handler) return;
         ChannelConnection channel = handler.getChannel();
-        if (!channel.isActive()) throw CLOSED;
+        requireDrainable(channel);
         if (!(channel instanceof QuicheDrainSignal signal) || !signal.refixes$backlogged()) return;
         Clock clock = waiting(handler);
         try {
-            while (channel.isActive() && signal.refixes$backlogged()) {
+            do {
                 try {
                     signal.refixes$drained().get(1L, TimeUnit.SECONDS);
                 } catch (TimeoutException | ExecutionException ignored) {
@@ -329,8 +335,8 @@ public final class SetupAssetPacing {
                     Thread.currentThread().interrupt();
                     throw new CancellationException("Setup asset worker interrupted");
                 }
-            }
-            if (!channel.isActive()) throw CLOSED;
+                requireDrainable(channel);
+            } while (signal.refixes$backlogged());
         } finally {
             waited(clock);
         }

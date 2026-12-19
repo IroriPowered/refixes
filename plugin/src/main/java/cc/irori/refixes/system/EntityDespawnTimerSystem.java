@@ -19,15 +19,6 @@ import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
-/**
- * Adds or overrides DespawnComponent timers for dropped items, block entities and projectiles.
- *
- * Default timers (configurable via EntityDespawnTimerConfig):
- * Items → 5 minutes
- * Block entities → 5 minutes
- * Projectiles → 1 minute
- * All other entity types are left untouched.
- */
 public class EntityDespawnTimerSystem extends RefSystem<EntityStore> {
 
     @Override

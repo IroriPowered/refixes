@@ -56,15 +56,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
-/**
- * Distance-based LOD for AI entity ticking
- *
- * Freezes distant NPCs and reduces their tick rate based on chunk proximity to the nearest player
- * ≤ 2 chunks (~64 blocks): full AI tick rate
- * ≤ 4 chunks (~128 blocks): mid tick rate (0.2s)
- * ≤ 6 chunks (~192 blocks): far tick rate (0.5s)
- * > 6 chunks: very far tick rate (1.0s)
- */
 public class AiTickThrottlerService {
 
     private static final HytaleLogger LOGGER = Logs.logger();
@@ -73,7 +64,6 @@ public class AiTickThrottlerService {
     private static final LongAdder UNFROZE = RefixesEvents.counter("AiTickThrottler unfroze");
     private static final LongAdder BUDGET_EXCEEDED = RefixesEvents.counter("AiTickThrottler budget exceeded");
 
-    // Cached component types, resolved once via resolveComponentTypes()
     private ComponentType<EntityStore, ?> npcType;
     private ComponentType<EntityStore, TransformComponent> transformType;
     private ComponentType<EntityStore, UUIDComponent> uuidType;
@@ -135,7 +125,6 @@ public class AiTickThrottlerService {
         throttledGauge = null;
         activeGauge = null;
         cycleMsGauge = null;
-        // Unfreeze all entities we froze before clearing state
         unfreezeAllWorld();
         worldStates.clear();
     }
@@ -233,7 +222,6 @@ public class AiTickThrottlerService {
 
         for (World world : worlds.values()) {
             WorldState state = worldStates.computeIfAbsent(world, _k -> new WorldState());
-            // Skip if prior cycle's world.execute is still queued (pile-up guard).
             if (!state.inProgress.compareAndSet(false, true)) {
                 continue;
             }
@@ -398,7 +386,6 @@ public class AiTickThrottlerService {
             return;
         }
 
-        // Precompute player chunk positions
         List<int[]> playerChunks = collectPlayerChunkPositions(world.getPlayerRefs());
         boolean freezeWithoutPlayers =
                 playerChunks.isEmpty() && !cfg.getValue(AiTickThrottlerConfig.STEP_WITHOUT_PLAYERS);
@@ -440,7 +427,6 @@ public class AiTickThrottlerService {
                 store.getResource(TimeResource.getResourceType()).getNow().minus(outOfCombatDelay);
         long transitionWindowNanos = outOfCombatDelay.toNanos();
 
-        // Reuse seen set to avoid allocating a new ConcurrentHashMap each cycle
         state.seen.clear();
 
         int maxCycleMs = Math.max(0, cfg.getValue(AiTickThrottlerConfig.MAX_CYCLE_MS));
@@ -547,8 +533,6 @@ public class AiTickThrottlerService {
                     now,
                     transitionWindowNanos);
 
-            // Already throttled → unfreeze at nearChunks (tight)
-            // Not throttled → freeze at nearChunks + hysteresis (wider)
             double intervalSec;
             if (throttled) {
                 intervalSec = computeInterval(chunkDist, nearChunks, midChunks, farChunks, rawMid, rawFar, rawVeryFar);
@@ -567,7 +551,6 @@ public class AiTickThrottlerService {
                 intervalSec = 0.0;
             }
 
-            // If near enough, remove throttling
             if (intervalSec <= 0.0) {
                 if (!throttled) {
                     return;
@@ -619,7 +602,6 @@ public class AiTickThrottlerService {
                 commandBuffer.putComponent(ref, tickThrottledType, TickThrottled.get());
             }
             if (stepNanos >= 0L) {
-                // Use pre-computed step for the matching tier
                 StepComponent step;
                 if (stepNanos > intervalNanos) {
                     step = new StepComponent(stepLength(0f, stepNanos / 1_000_000_000f, maxStep, 1f));

@@ -16,10 +16,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Unique;
 
-/**
- * Defers TurnOffTeleportersSystem.updatePortalBlocksInWorld() calls to world.execute()
- * instead of running inline during onEntityAdded/onEntityRemove callbacks.
- */
 @Mixin(TurnOffTeleportersSystem.class)
 public class MixinTurnOffTeleportersSystem {
 

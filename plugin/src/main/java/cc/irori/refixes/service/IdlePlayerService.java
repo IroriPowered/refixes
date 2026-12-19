@@ -23,10 +23,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 import org.joml.Vector3d;
 
-/**
- * Detects AFK players and reduces their view/hot/minLoaded
- * radius to save chunk loading resources. Restores settings when they move.
- */
 public class IdlePlayerService {
     private static final HytaleLogger LOGGER = Logs.logger();
     private static final LongAdder APPLIED = RefixesEvents.counter("IdlePlayer applied");
@@ -136,7 +132,6 @@ public class IdlePlayerService {
             }
         }
 
-        // Clean up disconnected players
         playerStates.values().removeIf(state -> Universe.get().getPlayer(state.player.getUuid()) != state.player);
     }
 
@@ -375,7 +370,6 @@ public class IdlePlayerService {
     private static boolean hasPlayerMoved(Vector3d prev, Vector3d curr, double threshold) {
         double dx = prev.x() - curr.x();
         double dz = prev.z() - curr.z();
-        // Only check XZ movement; ignore Y to avoid false positives from falling
         return dx * dx + dz * dz > threshold * threshold;
     }
 

@@ -3,6 +3,7 @@ package local.hyinit.verify;
 import static local.hyinit.verify.SectionBackoffRegression.allocate;
 import static local.hyinit.verify.SectionBackoffRegression.setDeclared;
 
+import cc.irori.refixes.early.EarlyOptions;
 import cc.irori.refixes.early.util.PatchCounters;
 import com.hypixel.hytale.common.collection.BucketItemPool;
 import com.hypixel.hytale.component.ArchetypeChunk;
@@ -47,9 +48,12 @@ import com.hypixel.hytale.server.npc.role.support.WorldSupport;
 import com.hypixel.hytale.server.npc.sensorinfo.EntityPositionProvider;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.EnumSet;
+import java.util.Random;
 import org.joml.Vector3d;
 
 final class FlockGateRegression {
+    private static final boolean ENABLED = EarlyOptions.isMixinEnabled("MixinFlockSensorGate");
+
     static void run() throws Exception {
         var store = detachedStore();
         var debug = new DebugSupport();
@@ -150,7 +154,123 @@ final class FlockGateRegression {
                 .onComponentRemoved(far, membership, store, new CommandBuffer<EntityStore>(store) {});
         require(mob.matches(source, support, 0, store) && target(mob) == far,
                 "Failed join did not make the same NPC selectable in this tick");
-        requireSkips(before, 3, "Mixed-world search unexpectedly skipped");
+        requireSkips(before, 3, "Mixed-world search skipped an eligible candidate");
+
+        var mouse = npc(11, FlockMembership.Type.MEMBER);
+        mouse.removeComponent(FlockMembership.getComponentType());
+        chunks[outside.getIndex()] = attach(outside, mouse);
+        pending.putComponent(FlockMembership.getComponentType(), membership);
+        chunks[far.getIndex()] = attach(far, pending);
+        require(!mob.matches(source, support, 0, store), "Distant nonmember affected a local search");
+        mouse.getComponent(TransformComponent.getComponentType()).getPosition().set(1, 0, 0);
+        require(!mob.matches(source, support, 0, store), "Movement bypassed the cached distance");
+        requireSkips(before, 5, "A distant nonmember disabled the gate");
+        var firstItem = npcs.getBucket(0).getItems()[0];
+        firstItem.set(outside, 1);
+        require(mob.matches(source, support, 0, store) && target(mob) == outside,
+                "An in-place bucket replacement hid an eligible NPC");
+        firstItem.set(near, 4);
+
+        var rng = new Random(17);
+        var expected = new Random(17);
+        var visits = new StringBuilder();
+        var effect = new EntityFilterFlock(new NotMember()) {
+            @Override public int cost() { return HIGH_COST; }
+
+            @Override
+            public boolean matchesEntity(Ref<EntityStore> ref, Ref<EntityStore> candidate,
+                    ExecutionSupport execution, Store<EntityStore> entities) {
+                visits.append(candidate.getIndex()).append(':').append(rng.nextInt()).append(',');
+                return true;
+            }
+        };
+        var ordered = new Mob(flock, effect).build(null);
+        npcs.clear();
+        npcs.add(near, 4);
+        npcs.add(middle, 16);
+        require(!ordered.matches(source, support, 0, store) && visits.isEmpty(), "Member rejection ran a later filter");
+        npcs.add(outside, 1);
+        require(ordered.matches(source, support, 0, store) && target(ordered) == outside,
+                "Insertion into a sorted bucket hid the closest nonmember");
+        mouse.getComponent(TransformComponent.getComponentType()).getPosition().set(100, 0, 0);
+        require(ordered.matches(source, support, 0, store) && target(ordered) == outside,
+                "Moving away hid a cached in-range nonmember");
+        require(visits.toString().equals("4:" + expected.nextInt() + ",4:" + expected.nextInt() + ","),
+                "Changed later filter visits or random draws: " + visits);
+        requireSkips(before, 6, "Gate must fall back on a local nonmember");
+
+        npcs.clear();
+        npcs.add(middle, 16);
+        npcs.add(near, 4);
+        npcs.add(far, 49);
+        require(!mob.matches(source, support, 0, store), "Replaced bucket retained the old nonmember");
+        npcs.clear();
+        npcs.add(middle, 16);
+        npcs.add(outside, 4);
+        npcs.add(far, 49);
+        require(mob.matches(source, support, 0, store) && target(mob) == outside,
+                "A same-size refill reused a stale membership proof");
+        var narrow = new Mob(flock);
+        narrow.min = 3;
+        var narrowSensor = narrow.build(null);
+        require(!narrowSensor.matches(source, support, 0, store), "Minimum range failed to exclude the mouse");
+        var moved = npcs.getBucket(0).getItems()[0];
+        moved.squaredDistance = 9;
+        require(narrowSensor.matches(source, support, 0, store) && target(narrowSensor) == outside,
+                "Changing only the cached distance to the inclusive minimum hid an eligible NPC");
+        moved.squaredDistance = 4;
+        require(mob.matches(source, support, 0, store) && target(mob) == outside,
+                "A different sensor reused a narrower range proof");
+        requireSkips(before, 8, "Narrow and wide ranges shared a result");
+
+        var invalidate = Ref.class.getDeclaredMethod("invalidate");
+        invalidate.setAccessible(true);
+        invalidate.invoke(outside);
+        require(!mob.matches(source, support, 0, store), "Despawned ref was still eligible");
+        requireSkips(before, 8, "Invalid references must stay native");
+        var index = Ref.class.getDeclaredMethod("setIndex", int.class);
+        index.setAccessible(true);
+        index.invoke(outside, 4);
+        chunks[4] = attach(outside, npc(2, FlockMembership.Type.JOINING));
+        require(!mob.matches(source, support, 0, store), "Rebound JOINING entity was selectable");
+        chunks[4] = attach(outside, mouse);
+        require(mob.matches(source, support, 0, store) && target(mob) == outside,
+                "Loading an NPC without a role model or bounding box left a stale proof");
+        requireSkips(before, 9, "Rebound refs did not invalidate membership");
+
+        var passive = npc(1, FlockMembership.Type.MEMBER);
+        passive.removeComponent(NPCComponent.getComponentType());
+        passive.removeComponent(FlockMembership.getComponentType());
+        chunks[4] = attach(outside, passive);
+        require(!mob.matches(source, support, 0, store), "An incomplete entity passed the NPC validator");
+        chunks[4] = attach(outside, mouse);
+        require(mob.matches(source, support, 0, store) && target(mob) == outside,
+                "Completing the NPC during loading failed to make it selectable");
+        requireSkips(before, 9, "Missing membership must fall back to the native validator");
+
+        npcs.clear();
+        npcs.add(near, 4);
+        npcs.add(far, 49);
+        npcs.add(middle, 121);
+        npcs.getBucket(0).getItems()[0].squaredDistance = 100;
+        require(!mob.matches(source, support, 0, store), "The upper range is exclusive");
+        boolean found = npcs.testAnyEntityDistanceSquared(225,
+                (wanted, candidate, unused, entities, d) -> candidate == wanted, middle, null, 0, store);
+        require(!found && npcs.getBucket(1).isUnsorted() && npcs.getBucket(2).isUnsorted(),
+                "Scanning past the upper cutoff changed the next range query");
+        requireSkips(before, 10, "Upper cutoff must preserve the native scan boundary");
+
+        int[] validations = {0};
+        var customList = new EntityList(new BucketItemPool<>(), (candidate, accessor) -> {
+            validations[0]++;
+            return true;
+        });
+        customList.configureWithPreSortedArray(new int[] {10});
+        customList.add(near, 4);
+        setDeclared(PositionCache.class, cache, "npcs", customList);
+        require(!mob.matches(source, support, 0, store) && validations[0] == 1,
+                "A custom validator lost its side effect");
+        requireSkips(before, 10, "Custom list validators must stay native");
     }
 
     private static boolean finds(EntityList npcs, Ref<EntityStore> wanted) {
@@ -168,8 +288,8 @@ final class FlockGateRegression {
     }
 
     private static void requireSkips(long before, int expected, String message) {
-        require(PatchCounters.ENABLED, "Diagnostics.PatchCounters must be on to prove that the gate fires");
-        require(skips() - before == expected, message);
+        require(!ENABLED || PatchCounters.ENABLED, "Diagnostics.PatchCounters must be on to prove that the gate fires");
+        require(skips() - before == (ENABLED ? expected : 0), message);
     }
 
     private static void require(boolean condition, String message) {
@@ -230,6 +350,7 @@ final class FlockGateRegression {
     private static final class Mob extends BuilderSensorEntity {
         private final IEntityFilter[] predicates;
         private boolean projected;
+        private double min;
 
         Mob(IEntityFilter... predicates) { this.predicates = predicates; }
 
@@ -247,7 +368,7 @@ final class FlockGateRegression {
         @Override public boolean isUseProjectedDistance(BuilderSupport s) { return projected; }
         @Override public int getLockedTargetSlot(BuilderSupport s) { return SlotMapper.NO_SLOT; }
         @Override public int getIgnoredTargetSlot(BuilderSupport s) { return SlotMapper.NO_SLOT; }
-        @Override public double getMinRange(BuilderSupport s) { return 0; }
+        @Override public double getMinRange(BuilderSupport s) { return min; }
         @Override public double getRange(BuilderSupport s) { return 10; }
     }
 }

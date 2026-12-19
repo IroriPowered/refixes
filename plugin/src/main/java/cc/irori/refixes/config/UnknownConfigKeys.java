@@ -105,7 +105,7 @@ public final class UnknownConfigKeys {
         if (!unchanged.isEmpty())
             retired.add("retired settings: "
                     + String.join(", ", unchanged.stream().sorted().toList())
-                    + ". They do nothing in this Refixes, see Removed settings in the docs for what replaces them");
+                    + ". They do nothing in this Refixes");
         return new Report(List.copyOf(unknown), List.copyOf(retired), restartFilter);
     }
 

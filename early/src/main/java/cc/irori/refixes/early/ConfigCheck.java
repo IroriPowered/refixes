@@ -257,7 +257,7 @@ final class ConfigCheck {
     private static Change grouped(List<String> names) {
         return removed("retired settings: "
                 + String.join(", ", names.stream().sorted().toList())
-                + ". They do nothing in this Refixes, see Removed settings in the docs for what replaces them");
+                + ". They do nothing in this Refixes");
     }
 
     private static void collect(

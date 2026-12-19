@@ -18,7 +18,6 @@ import javax.management.NotificationEmitter;
 import javax.management.NotificationListener;
 import javax.management.openmbean.CompositeData;
 
-/** Checks heap pressure after major GC or old-generation reclamation. */
 public final class HeapPressureMonitor {
 
     private final List<Registration> registrations = new ArrayList<>();
@@ -27,7 +26,6 @@ public final class HeapPressureMonitor {
 
     private record Registration(NotificationEmitter emitter, NotificationListener listener) {}
 
-    /** Live after-GC heap ratio from the latest collection of each heap pool, or 0 if unavailable. */
     public double currentAfterGcRatio() {
         long max = heapMax;
         if (max <= 0) {
@@ -76,7 +74,6 @@ public final class HeapPressureMonitor {
                 String gcName = info.getGcName() == null ? "" : info.getGcName().toLowerCase(Locale.ROOT);
                 String action =
                         info.getGcAction() == null ? "" : info.getGcAction().toLowerCase(Locale.ROOT);
-                // Skip young/minor collections and concurrent sub-pauses; only major/whole-heap GCs.
                 boolean youngOrPause = gcName.contains("minor")
                         || gcName.contains("young")
                         || action.contains("minor")

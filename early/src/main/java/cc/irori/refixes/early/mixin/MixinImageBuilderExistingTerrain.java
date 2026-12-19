@@ -5,6 +5,7 @@ import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import java.util.concurrent.CompletableFuture;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -31,5 +32,18 @@ public abstract class MixinImageBuilderExistingTerrain {
             return store.getChunkReferenceAsync(index, flags);
         }
         return ((ExistingTerrainAccess) store).refixes$getExistingChunk(index);
+    }
+
+    @ModifyExpressionValue(
+            method = "lambda$sampleNeighborsSync$8",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lcom/hypixel/hytale/server/core/universe/world/worldmap/provider/chunk/ImageBuilder;isRequestedByAnyPlayer()Z"),
+            require = 1,
+            allow = 1)
+    private boolean refixes$keepIncompleteTile(boolean requested) {
+        return requested && world.getWorldMapManager().getWorldMapSettings().getWorldMapArea() != null;
     }
 }

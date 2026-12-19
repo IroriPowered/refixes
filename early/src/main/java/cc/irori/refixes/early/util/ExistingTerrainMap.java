@@ -108,6 +108,7 @@ public final class ExistingTerrainMap implements LongFunction<CompletableFuture<
         if (request.isDone()) return request.probed;
         if (now - request.started >= REQUEST_TIMEOUT_NANOS) {
             request.probe = null;
+            request.image = null;
             request.complete(null);
             return false;
         }
@@ -115,10 +116,7 @@ public final class ExistingTerrainMap implements LongFunction<CompletableFuture<
         try {
             if (request.probe.getNow(false)) {
                 request.probed = true;
-                images.apply(index).whenComplete((image, failure) -> {
-                    if (failure != null) request.completeExceptionally(failure);
-                    else request.complete(image);
-                });
+                request.image = images.apply(index);
             } else {
                 request.complete(null);
             }
@@ -227,10 +225,26 @@ public final class ExistingTerrainMap implements LongFunction<CompletableFuture<
     private static final class Request extends CompletableFuture<MapImage> {
         private final long started;
         private CompletableFuture<Boolean> probe;
+        private CompletableFuture<MapImage> image;
         private boolean probed;
 
         private Request(long started) {
             this.started = started;
+        }
+
+        @Override
+        public boolean isDone() {
+            if (image != null && image.isDone()) {
+                var ready = image;
+                image = null;
+                try {
+                    complete(ready.getNow(null));
+                } catch (java.util.concurrent.CompletionException
+                        | java.util.concurrent.CancellationException failure) {
+                    completeExceptionally(failure);
+                }
+            }
+            return super.isDone();
         }
     }
 }

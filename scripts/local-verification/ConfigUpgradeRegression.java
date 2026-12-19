@@ -102,8 +102,7 @@ public final class ConfigUpgradeRegression {
             "Optimizations.LightNeutralBlocks",
             "Optimizations.SkipUnchangedLightSaves");
     private static final String GROUPED = NOTE + "Removed ";
-    private static final String GROUPED_END =
-            ". They do nothing in this Refixes, see Removed settings in the docs for what replaces them";
+    private static final String GROUPED_END = ". They do nothing in this Refixes";
     private static final String MERGED_REASON = " (setup pacing is now part of Mixins.Correctness.OutgoingQueueLimits";
 
     public static void main(String[] args) throws Exception {

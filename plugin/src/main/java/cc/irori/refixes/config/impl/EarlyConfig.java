@@ -18,6 +18,16 @@ public class EarlyConfig extends Configuration<EarlyConfig> {
             new ConfigurationKey<>("MaxSectionsPerTick", ConfigField.INTEGER, 40);
     public static final ConfigurationKey<EarlyConfig, Integer> MAX_SECTIONS_PER_TICK_CUBIC =
             new ConfigurationKey<>("MaxSectionsPerTickCubic", ConfigField.INTEGER, 120);
+    public static final ConfigurationKey<EarlyConfig, Integer> ADAPTIVE_MIN_SECTIONS_PER_SECOND =
+            new ConfigurationKey<>("AdaptiveMinSectionsPerSecond", ConfigField.INTEGER, 120);
+    public static final ConfigurationKey<EarlyConfig, Integer> ADAPTIVE_INITIAL_SECTIONS_PER_SECOND =
+            new ConfigurationKey<>("AdaptiveInitialSectionsPerSecond", ConfigField.INTEGER, 360);
+    public static final ConfigurationKey<EarlyConfig, Integer> ADAPTIVE_MAX_SECTIONS_PER_SECOND =
+            new ConfigurationKey<>("AdaptiveMaxSectionsPerSecond", ConfigField.INTEGER, 2400);
+    public static final ConfigurationKey<EarlyConfig, Integer> ADAPTIVE_MAX_SECTIONS_PER_TICK =
+            new ConfigurationKey<>("AdaptiveMaxSectionsPerTick", ConfigField.INTEGER, 80);
+    public static final ConfigurationKey<EarlyConfig, Integer> ADAPTIVE_BUSY_TICK_THRESHOLD_MS =
+            new ConfigurationKey<>("AdaptiveBusyTickThresholdMs", ConfigField.INTEGER, 25);
     public static final ConfigurationKey<EarlyConfig, Boolean> VANILLA_KEEP_SPAWN_LOADED =
             new ConfigurationKey<>("VanillaKeepSpawnLoaded", ConfigField.BOOLEAN, true);
     public static final ConfigurationKey<EarlyConfig, Integer> UNLOAD_DISTANCE_OFFSET =
@@ -64,6 +74,11 @@ public class EarlyConfig extends Configuration<EarlyConfig> {
                 MAX_SECTIONS_PER_SECOND_LOCAL,
                 MAX_SECTIONS_PER_TICK,
                 MAX_SECTIONS_PER_TICK_CUBIC,
+                ADAPTIVE_MIN_SECTIONS_PER_SECOND,
+                ADAPTIVE_INITIAL_SECTIONS_PER_SECOND,
+                ADAPTIVE_MAX_SECTIONS_PER_SECOND,
+                ADAPTIVE_MAX_SECTIONS_PER_TICK,
+                ADAPTIVE_BUSY_TICK_THRESHOLD_MS,
                 VANILLA_KEEP_SPAWN_LOADED,
                 UNLOAD_DISTANCE_OFFSET,
                 CUBIC_VERTICAL_RADIUS,

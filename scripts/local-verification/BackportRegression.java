@@ -83,6 +83,23 @@ import java.util.List;
 import java.util.Random;
 import org.joml.Vector3d;
 import org.joml.Vector3i;
+import com.hypixel.hytale.builtin.instances.config.InstanceWorldConfig;
+import com.hypixel.hytale.builtin.portals.components.PortalDevice;
+import com.hypixel.hytale.builtin.portals.ui.PortalDeviceSummonPage;
+import com.hypixel.hytale.math.vector.Rotation3f;
+import com.hypixel.hytale.math.vector.Transform;
+import com.hypixel.hytale.server.core.entity.UUIDComponent;
+import com.hypixel.hytale.server.core.inventory.InventoryComponent;
+import com.hypixel.hytale.server.core.inventory.ItemStack;
+import com.hypixel.hytale.server.core.inventory.container.SimpleItemContainer;
+import com.hypixel.hytale.server.core.modules.block.BlockModule;
+import com.hypixel.hytale.server.core.modules.entity.component.TransformComponent;
+import com.hypixel.hytale.server.core.modules.entity.item.ItemComponent;
+import com.hypixel.hytale.server.core.modules.entity.teleport.Teleport;
+import com.hypixel.hytale.server.core.modules.entity.tracker.NetworkId;
+import com.hypixel.hytale.server.core.universe.world.storage.GetChunkFlags;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 public final class BackportRegression {
     private BackportRegression() {}
@@ -98,6 +115,11 @@ public final class BackportRegression {
         check(checks, "triggerAnyY", BackportRegression::triggerAnyY);
         check(checks, "skinTone", BackportRegression::skinTone);
         check(checks, "brushFluid", BackportRegression::brushFluid);
+        check(checks, "itemPhysics", ItemPhysicsRegression::itemPhysics);
+        check(checks, "mountStuck", NPCMountRegression::mountStuck);
+        check(checks, "mountCrash", NPCMountRegression::mountCrash);
+        check(checks, "gatewayReturn", BackportRegression::gatewayReturn);
+        check(checks, "teleportNetworkId", BackportRegression::teleportNetworkId);
         try {
             Files.writeString(Path.of("backport-result.json"),
                     new GsonBuilder().setPrettyPrinting().create().toJson(checks));
@@ -540,6 +562,151 @@ public final class BackportRegression {
             return total;
         }
     }
+
+    private static final int GATEWAY_X = 1045, GATEWAY_Y = 200, GATEWAY_Z = 1061;
+
+    private static void gatewayReturn() throws Exception {
+        World world = Universe.get().getDefaultWorld();
+        setup(world != null, "no default world");
+        ChunkStore chunks = world.getChunkStore();
+        chunks.getChunkReferenceAsync(ChunkUtil.indexChunkFromBlock(GATEWAY_X, GATEWAY_Z), GetChunkFlags.SET_TICKING)
+                .get(120, TimeUnit.SECONDS);
+        Ref<ChunkStore> section = chunks.getChunkSectionReferenceAtBlockAsync(GATEWAY_X, GATEWAY_Y, GATEWAY_Z,
+                GetChunkFlags.SET_TICKING).get(120, TimeUnit.SECONDS);
+        setup(section != null, "the default world has no section at y " + GATEWAY_Y);
+        int device = BlockType.getAssetMap().getIndex("Portal_Device");
+        setup(device != AssetMapWithIndexes.NOT_FOUND, "Portal_Device is missing from the assets");
+        ItemStack key = new ItemStack("PortalKey_Goblin_Breach", 1);
+        setup(key.getItem() != null && key.getItem().getPortalKey() != null,
+                "PortalKey_Goblin_Breach is missing from the assets");
+        Method computeState = PortalDeviceSummonPage.class.getDeclaredMethod("computeState", Ref.class, ItemStack.class,
+                Ref.class, com.hypixel.hytale.component.ComponentAccessor.class);
+        computeState.setAccessible(true);
+        Class<?> canSpawnType = Class.forName(PortalDeviceSummonPage.class.getName() + "$CanSpawnPortal");
+        Method summon = PortalDeviceSummonPage.class.getDeclaredMethod("summon", Ref.class, Store.class, Ref.class,
+                canSpawnType);
+        summon.setAccessible(true);
+        PortalDevice[] summoned = new PortalDevice[1];
+        CompletableFuture.runAsync(() -> BlockOperations.setBlock(chunks, section, GATEWAY_X, GATEWAY_Y, GATEWAY_Z,
+                device, BlockType.getAssetMap().getAsset(device), RotationTuple.NONE_INDEX, FillerBlockUtil.NO_FILLER,
+                SetBlockSettings.NONE), world).get(30, TimeUnit.SECONDS);
+        long placed = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (CompletableFuture.supplyAsync(() -> BlockModule.getBlockEntity(world, GATEWAY_X, GATEWAY_Y, GATEWAY_Z), world)
+                        .get(30, TimeUnit.SECONDS) == null
+                && System.nanoTime() < placed) {
+            Thread.sleep(50);
+        }
+        FutureTask<String> run = new FutureTask<>(() -> {
+            Ref<ChunkStore> blockRef = BlockModule.getBlockEntity(world, GATEWAY_X, GATEWAY_Y, GATEWAY_Z);
+            if (blockRef == null) return "Portal_Device placed without a block entity after 60 s";
+            PortalDevice stock = chunks.getStore().getComponent(blockRef, PortalDevice.getComponentType());
+            if (stock == null) return "Portal_Device block entity has no Portal component";
+            PortalDevice portal = new PortalDevice(stock.getConfig(), "Portal_Device");
+            chunks.getStore().putComponent(blockRef, PortalDevice.getComponentType(), portal);
+            Store<EntityStore> store = world.getEntityStore().getStore();
+            Holder<EntityStore> holder = EntityStore.REGISTRY.newHolder();
+            holder.addComponent(UUIDComponent.getComponentType(), UUIDComponent.randomUUID());
+            holder.addComponent(TransformComponent.getComponentType(), new TransformComponent(
+                    new Vector3d(GATEWAY_X + 0.5, GATEWAY_Y + 1, GATEWAY_Z + 2.5), new Rotation3f()));
+            SimpleItemContainer slots = new SimpleItemContainer((short) 9);
+            slots.setItemStackForSlot((short) 0, key);
+            holder.addComponent(InventoryComponent.Hotbar.getComponentType(), new InventoryComponent.Hotbar(slots, (byte) 0));
+            Ref<EntityStore> summoner = store.addEntity(holder, AddReason.SPAWN);
+            Object state = computeState.invoke(null, blockRef, key, summoner, store);
+            if (!canSpawnType.isInstance(state)) return "the stock device cannot summon: " + state;
+            summon.invoke(null, summoner, store, blockRef, state);
+            summoned[0] = portal;
+            store.removeEntity(summoner, RemoveReason.REMOVE);
+            return "";
+        });
+        world.execute(run);
+        String failure = run.get(60, TimeUnit.SECONDS);
+        setup(failure.isEmpty(), failure);
+        World portalWorld = null;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(300);
+        while (portalWorld == null && System.nanoTime() < deadline) {
+            for (World candidate : Universe.get().getWorlds().values()) {
+                InstanceWorldConfig instance = InstanceWorldConfig.get(candidate.getWorldConfig());
+                if (instance != null && "Portals/Portals_Goblins".equals(instance.getInstanceName())) portalWorld = candidate;
+            }
+            if (portalWorld == null) Thread.sleep(100);
+        }
+        setup(portalWorld != null, "the summon made no Portals_Goblins world within 300 s");
+        try {
+            Transform back = InstanceWorldConfig.get(portalWorld.getWorldConfig()).getReturnPoint().getReturnPoint();
+            Vector3d at = back.getPosition();
+            System.out.println("[LocalVerify] Gateway return point " + at + " for a device at "
+                    + GATEWAY_X + ", " + GATEWAY_Y + ", " + GATEWAY_Z);
+            require(at.x == GATEWAY_X + 0.5 && at.y == GATEWAY_Y + 1.0 && at.z == GATEWAY_Z + 0.5,
+                    "the portal world returns to " + at.x + ", " + at.y + ", " + at.z + ", expected the device at "
+                            + (GATEWAY_X + 0.5) + ", " + (GATEWAY_Y + 1.0) + ", " + (GATEWAY_Z + 0.5));
+        } finally {
+            while (summoned[0].isLoadingWorld() && System.nanoTime() < deadline) Thread.sleep(100);
+            Universe.get().removeWorld(portalWorld.getName());
+        }
+    }
+
+    private static void teleportNetworkId() throws Exception {
+        World target = Universe.get().getDefaultWorld();
+        setup(target != null, "no default world");
+        World source = Universe.get().addWorld(TELEPORT_WORLD, "Void", "RocksDb").get(60, TimeUnit.SECONDS);
+        try {
+            for (World world : List.of(source, target)) {
+                world.getChunkStore().getChunkReferenceAsync(ChunkUtil.indexChunk(0, 0), GetChunkFlags.SET_TICKING)
+                        .get(120, TimeUnit.SECONDS);
+                setup(world.getChunkStore().getChunkSectionReferenceAtBlockAsync(0, 100, 0, GetChunkFlags.SET_TICKING)
+                        .get(120, TimeUnit.SECONDS) != null, world.getName() + " has no section at y 100");
+            }
+            int targetNext = CompletableFuture.supplyAsync(() -> target.getEntityStore().takeNextNetworkId(), target)
+                    .get(30, TimeUnit.SECONDS);
+            CompletableFuture<Void> arrived = new CompletableFuture<>();
+            Object[] moved = CompletableFuture.supplyAsync(() -> {
+                EntityStore entities = source.getEntityStore();
+                while (entities.takeNextNetworkId() < targetNext + 10_000) {}
+                Store<EntityStore> store = entities.getStore();
+                Holder<EntityStore> item = ItemComponent.generateItemDrop(store, new ItemStack("Rock_Stone", 1),
+                        new Vector3d(0.5, 100, 0.5), new Rotation3f(), 0, 0, 0);
+                Ref<EntityStore> ref = store.addEntity(item, AddReason.SPAWN);
+                if (ref == null) throw new IllegalStateException("the item was not added to " + TELEPORT_WORLD);
+                int id = store.getComponent(ref, NetworkId.getComponentType()).getId();
+                UUID uuid = store.getComponent(ref, UUIDComponent.getComponentType()).getUuid();
+                Teleport teleport = new Teleport(target, new Vector3d(0.5, 100, 0.5), new Rotation3f());
+                teleport.setOnComplete(arrived);
+                store.addComponent(ref, Teleport.getComponentType(), teleport);
+                return new Object[] {id, uuid};
+            }, source).get(30, TimeUnit.SECONDS);
+            arrived.get(60, TimeUnit.SECONDS);
+            String failure = CompletableFuture.supplyAsync(() -> {
+                EntityStore entities = target.getEntityStore();
+                Ref<EntityStore> ref = entities.getRefFromUUID((UUID) moved[1]);
+                if (ref == null) return "setup: the item did not arrive in " + target.getName();
+                int id = entities.getStore().getComponent(ref, NetworkId.getComponentType()).getId();
+                System.out.println("[LocalVerify] Teleported item network id " + moved[0] + " in " + TELEPORT_WORLD
+                        + ", " + id + " in " + target.getName() + ", target counter was at " + targetNext);
+                try {
+                    int first = entities.takeNextNetworkId();
+                    if (id == (int) moved[0] && first > id) {
+                        return "setup: the counter of " + target.getName() + " passed " + id + " before the check";
+                    }
+                    for (int next = first; next <= id; next = entities.takeNextNetworkId()) {
+                        if (next == id && entities.getRefFromNetworkId(next) == ref) {
+                            return "the counter in " + target.getName() + " returned network id " + id
+                                    + " while it was still mapped to the item";
+                        }
+                    }
+                    return "";
+                } finally {
+                    entities.getStore().removeEntity(ref, RemoveReason.REMOVE);
+                }
+            }, target).get(30, TimeUnit.SECONDS);
+            setup(!failure.startsWith("setup: "), failure);
+            require(failure.isEmpty(), failure);
+        } finally {
+            Universe.get().removeWorld(TELEPORT_WORLD);
+        }
+    }
+
+    private static final String TELEPORT_WORLD = "refixes-teleport-network-id";
 
     static void set(Class<?> owner, Object target, String name, Object value) throws Exception {
         Field field = owner.getDeclaredField(name);

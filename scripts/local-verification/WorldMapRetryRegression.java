@@ -3,20 +3,28 @@ package local.hyinit.verify;
 import cc.irori.refixes.early.util.ExistingTerrainMap;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.math.iterator.CircleSpiralIterator;
+import com.hypixel.hytale.math.shape.Box2D;
 import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.protocol.packets.worldmap.MapChunk;
 import com.hypixel.hytale.protocol.packets.worldmap.MapImage;
+import com.hypixel.hytale.protocol.packets.worldmap.UpdateWorldMapSettings;
+import com.hypixel.hytale.server.core.universe.PlayerRef;
+import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.WorldMapTracker;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkGrid;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import com.hypixel.hytale.server.core.universe.world.storage.EmptyCubicChunkLoader;
 import com.hypixel.hytale.server.core.universe.world.worldgen.provider.VoidWorldGenProvider;
+import com.hypixel.hytale.server.core.universe.world.worldmap.WorldMapManager;
+import com.hypixel.hytale.server.core.universe.world.worldmap.WorldMapSettings;
+import com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
@@ -40,6 +48,8 @@ final class WorldMapRetryRegression {
         test.replacement();
         test.progress();
         test.pending();
+        missedNeighbor();
+        test.stalled();
         System.out.println("[LocalVerify] Existing terrain map retry regression PASS");
     }
 
@@ -168,6 +178,56 @@ final class WorldMapRetryRegression {
         require(attempts[0] == 1, "cancelled reload dispatched twice in one tick");
         for (int i = 148; i <= 152; i++) tick(i * SECOND, 0, failures);
         require(attempts[0] == 3 && !terrain.isWaiting(TILE), "native render failure limit did not hold");
+    }
+
+    private static void missedNeighbor() throws Exception {
+        World world = SectionBackoffRegression.setupPhaseWorld();
+        var player = SectionBackoffRegression.allocate(PlayerRef.class);
+        var map = SectionBackoffRegression.allocate(WorldMapTracker.class);
+        SectionBackoffRegression.setDeclared(WorldMapTracker.class, map, "requestedImages", LongSet.of(TILE));
+        SectionBackoffRegression.setDeclared(PlayerRef.class, player, "worldMapTracker", map);
+        SectionBackoffRegression.setDeclared(World.class, world, "playerRefs", List.of(player));
+        var settings = new WorldMapSettings(null, 1, 1, 1, 10, new UpdateWorldMapSettings());
+        var manager = new WorldMapManager(world) {
+            @Override public WorldMapSettings getWorldMapSettings() { return settings; }
+        };
+        SectionBackoffRegression.setDeclared(World.class, world, "worldMapManager", manager);
+        var builder = new ImageBuilder(TILE, 16, 16, world);
+        var finish = method(builder, "lambda$sampleNeighborsSync$8", AtomicBoolean.class, Void.class);
+        require(finish.invoke(builder, new AtomicBoolean(false), null) == builder, "lost a complete tile");
+        require(finish.invoke(builder, new AtomicBoolean(true), null) == null,
+                "a requested tile with a vanished neighbor would cache incomplete edge shading");
+        SectionBackoffRegression.setDeclared(WorldMapSettings.class, settings, "worldMapArea", new Box2D(-1, -1, 1, 1));
+        require(finish.invoke(builder, new AtomicBoolean(true), null) == builder, "changed a fixed-area map");
+        SectionBackoffRegression.setDeclared(WorldMapTracker.class, map, "requestedImages", LongSet.of());
+        require(finish.invoke(builder, new AtomicBoolean(true), null) == null, "revived a cancelled fixed-area render");
+    }
+
+    private void stalled() throws Exception {
+        method(tracker, "clear").invoke(tracker);
+        method(tracker, "reload", LongSet.class).invoke(tracker, LongSet.of(TILE));
+        var shared = new CompletableFuture<MapImage>();
+        var observer = shared.copy();
+        int original = shared.getNumberOfDependents();
+        int[] attempts = {0};
+        int delivered = sent.size();
+        LongFunction<CompletableFuture<MapImage>> render = index -> {
+            attempts[0]++;
+            return shared;
+        };
+        for (int i = 0; i < 4; i++) {
+            long start = (200 + 80L * i) * SECOND;
+            tick(start, 0, render);
+            tick(start + 61 * SECOND, 0, render);
+            tick(start + 62 * SECOND, 0, render);
+            require(attempts[0] == i + 1 && terrain.isWaiting(TILE), "timed-out tile did not rejoin the retry queue");
+        }
+        method(tracker, "clear").invoke(tracker);
+        int retained = shared.getNumberOfDependents() - original;
+        require(retained == 0, "stalled render retained " + retained + " expired requests after clear");
+        require(shared.complete(NEW) && observer.join() == NEW, "a tracker timeout cancelled another player's image");
+        tick(540 * SECOND, 0, render);
+        require(sent.size() == delivered && attempts[0] == 4, "stale image arrived after clear");
     }
 
     private void tick(long now, int x, LongFunction<CompletableFuture<MapImage>> render) throws Exception {

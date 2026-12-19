@@ -96,8 +96,7 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     "FlockSensorGate",
                     false,
                     "MixinFlockSensorGate",
-                    "MixinFlockSensorGateLeave",
-                    "MixinFlockSensorGateSpawn",
+                    "MixinFlockSearch",
                     "MixinEntityFilterFlockAccess"),
             toggle(
                     "Optimizations",
@@ -136,6 +135,13 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             toggle("Diagnostics", "HytaleServer", true, "MixinHytaleServer"),
             toggle("Diagnostics", "PatchCounters", false),
             toggle("Tuning", "ChunkStreaming", false, "MixinPlayerChunkTrackerSystems", "MixinPlayerViewRadius"),
+            toggle(
+                    "Tuning",
+                    "AdaptiveChunkStreaming",
+                    false,
+                    "MixinAdaptiveTracker",
+                    "MixinAdaptiveWorld",
+                    "MixinAdaptivePing"),
             additive(
                     toggle(
                             "Tuning",
@@ -414,6 +420,10 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     "MixinTriggerEffectCellKeysReplace"),
             toggle("Correctness", "SkinGradientTone", true, "MixinSkinGradientTone"),
             toggle("Correctness", "BrushFluidPlacement", false, "MixinBrushFluidPlacement"),
+            toggle("Correctness", "ItemPhysicsValues", false, "MixinItemPhysicsValues"),
+            toggle("Correctness", "NPCMountRider", false, "MixinNPCMountRider"),
+            toggle("Correctness", "GatewayReturnPoint", false, "MixinGatewayReturnPoint"),
+            toggle("Correctness", "TeleportNetworkId", false, "MixinTeleportNetworkId"),
             using(
                     toggle("Correctness", "TickingThreadStart", true, "MixinTickingThreadStart"),
                     "MixinTickingThreadRunAccess"),
@@ -780,6 +790,10 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
             if (mixins.isEmpty()) continue;
             if (SAME_VERSION_CATEGORIES.contains(toggle.jsonPath[1])) {
                 skipped.put(path(toggle), List.of(SAME_VERSION_REASON));
+                continue;
+            }
+            if (toggle.jsonPath[2].equals("FlockSensorGate")) {
+                skipped.put(path(toggle), List.of("flock search filtering depends on Hytale " + targetVersion));
                 continue;
             }
             WorldData worldData = toggle.worldData;

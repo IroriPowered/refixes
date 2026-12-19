@@ -21,9 +21,6 @@ tasks {
         delete(layout.buildDirectory.dir("singlejar"))
     }
 
-    // Hyinit single-jar: one archive containing both Main plugin classes and Mixin
-    // configs, declared via `manifest-singlejar.json` (Main + Mixins). Drops in
-    // `earlyplugins/` and Hyinit auto-discovers both the runtime plugin and Mixins.
     register<Copy>("copySingleJarManifest") {
         dependsOn("cleanBundle")
         inputs.property("modVersion", modVersion)
@@ -51,8 +48,6 @@ tasks {
                 project(":plugin").tasks.named("jar"))
         archiveFileName.set("${project.name}-${version}.jar")
         destinationDirectory.set(layout.buildDirectory.dir("bundle"))
-        // Per-module manifest.json is dropped; the merged manifest from copySingleJarManifest
-        // is added last and wins via DuplicatesStrategy.EXCLUDE (first-source-wins).
         from(layout.buildDirectory.dir("singlejar")) {
             include("manifest.json")
         }

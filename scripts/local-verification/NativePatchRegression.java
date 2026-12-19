@@ -1,5 +1,6 @@
 package local.hyinit.verify;
 
+import cc.irori.hyinit.shared.HyinitDiagnostics;
 import cc.irori.refixes.early.util.ParallelFailure;
 import cc.irori.refixes.early.util.SectionLockHold;
 import com.hypixel.hytale.component.task.ParallelRangeTask;
@@ -7,6 +8,7 @@ import com.hypixel.hytale.component.task.ParallelTask;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +30,7 @@ public final class NativePatchRegression {
     public static void assertLoadState() throws Exception {
         loadStateRetry();
         loadStateReentrancy();
+        if (HyinitDiagnostics.hytaleVersionMatches(">=0.9.0-pre.2")) loadStateStaleChain();
         System.out.println("[LocalVerify] Chunk load state regressions PASS");
     }
 
@@ -99,6 +102,24 @@ public final class NativePatchRegression {
         if (work.get() != 2) throw new AssertionError("Drained task was not reusable");
     }
 
+    private static void loadStateStaleChain() throws Exception {
+        Object state = newLoadState();
+        Method fail = state.getClass().getDeclaredMethod("fail", Throwable.class, int.class);
+        fail.setAccessible(true);
+        CompletableFuture<Object> current = new CompletableFuture<>();
+        set(state, "chain", 2);
+        set(state, "flags", 7);
+        set(state, "future", current);
+        fail.invoke(state, new IllegalStateException("expected-stale-chain-failure"), 1);
+        if (get(state, "future") != current) throw new AssertionError("A replaced chain failure cleared the current chain");
+        Method reset = state.getClass().getDeclaredMethod("checkAndResetBackoff");
+        reset.setAccessible(true);
+        reset.invoke(state);
+        if (get(state, "future") != current || ((Integer) get(state, "flags")) != 7) {
+            throw new AssertionError("Backoff check dropped the current chain after a replaced chain failed");
+        }
+    }
+
     private static void loadStateRetry() throws Exception {
         Object state = newLoadState();
         set(state, "flags", 7);
@@ -116,8 +137,12 @@ public final class NativePatchRegression {
     private static void loadStateReentrancy() throws Exception {
         Object state = newLoadState();
         StampedLock lock = (StampedLock) get(state, "lock");
-        Method fail = state.getClass().getDeclaredMethod("fail", Throwable.class);
+        Method fail = Arrays.stream(state.getClass().getDeclaredMethods())
+                .filter(method -> method.getName().equals("fail"))
+                .findFirst()
+                .orElseThrow();
         fail.setAccessible(true);
+        set(state, "future", new CompletableFuture<>());
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -126,7 +151,12 @@ public final class NativePatchRegression {
             SectionLockHold.acquire(lock);
             held.countDown();
             try {
-                fail.invoke(state, new IllegalStateException("expected-load-failure"));
+                IllegalStateException cause = new IllegalStateException("expected-load-failure");
+                if (fail.getParameterCount() == 1) fail.invoke(state, cause);
+                else fail.invoke(state, cause, get(state, "chain"));
+                if (get(state, "future") != null || ((Integer) get(state, "failedCounter")) != 1) {
+                    throw new AssertionError("Reentrant load failure did not record the failure on its chain");
+                }
             } catch (Throwable error) {
                 failure.set(error);
             } finally {

@@ -6,7 +6,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-// accept identity tokens in /update check
 @Mixin(UpdateCheckCommand.class)
 public class MixinUpdateCheckCommand {
 

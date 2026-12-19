@@ -1,5 +1,6 @@
 package cc.irori.refixes.early;
 
+import cc.irori.refixes.early.util.AdaptivePacing;
 import com.google.gson.JsonObject;
 import java.util.HashSet;
 import java.util.List;
@@ -24,12 +25,18 @@ public final class EarlyOptions {
     private static volatile MixinSelection selection = new MixinSelection(null, Set.of());
     private static volatile OutgoingQueueLimits outgoingQueueLimits;
     private static volatile long quicInitialCongestionWindowPackets;
+    private static volatile AdaptivePacing.Bounds adaptiveBounds;
 
     public static final Value<Integer> MAX_SECTIONS_PER_SECOND = new Value<>(360);
     public static final Value<Integer> MAX_SECTIONS_PER_SECOND_LAN = new Value<>(1280);
     public static final Value<Integer> MAX_SECTIONS_PER_SECOND_LOCAL = new Value<>(2560);
     public static final Value<Integer> MAX_SECTIONS_PER_TICK = new Value<>(40);
     public static final Value<Integer> MAX_SECTIONS_PER_TICK_CUBIC = new Value<>(120);
+    public static final Value<Integer> ADAPTIVE_MIN_SECTIONS_PER_SECOND = new Value<>(120);
+    public static final Value<Integer> ADAPTIVE_INITIAL_SECTIONS_PER_SECOND = new Value<>(360);
+    public static final Value<Integer> ADAPTIVE_MAX_SECTIONS_PER_SECOND = new Value<>(2400);
+    public static final Value<Integer> ADAPTIVE_MAX_SECTIONS_PER_TICK = new Value<>(80);
+    public static final Value<Integer> ADAPTIVE_BUSY_TICK_THRESHOLD_MS = new Value<>(25);
     public static final Value<Integer> CHUNK_UNLOAD_OFFSET = new Value<>(4);
     public static final Value<Integer> CUBIC_VERTICAL_RADIUS = new Value<>(4);
     public static final Value<Boolean> VANILLA_KEEP_SPAWN_LOADED = new Value<>(true);
@@ -40,7 +47,6 @@ public final class EarlyOptions {
     public static final Value<String[]> SHARED_INSTANCES_EXCLUDED_PREFIXES = new Value<>(new String[] {"Portals/"});
     public static final Value<Boolean> SHARED_INSTANCES_RESET_ON_EMPTY = new Value<>(false);
 
-    /* Pathfinding */
     public static final Value<Integer> PATHFINDING_MAX_PATH_LENGTH = new Value<>(200);
     public static final Value<Integer> PATHFINDING_OPEN_NODES_LIMIT = new Value<>(200);
     public static final Value<Integer> PATHFINDING_TOTAL_NODES_LIMIT = new Value<>(900);
@@ -69,7 +75,26 @@ public final class EarlyOptions {
         return limits != null ? limits : OutgoingQueueLimits.DEFAULT;
     }
 
+    private static AdaptivePacing.Bounds readAdaptiveBounds() {
+        Set<String> selected = selectedMixins();
+        if (!selected.contains("MixinAdaptiveTracker") || selected.contains("MixinPlayerChunkTrackerSystems"))
+            return null;
+        int minimum = ADAPTIVE_MIN_SECTIONS_PER_SECOND.get();
+        int start = ADAPTIVE_INITIAL_SECTIONS_PER_SECOND.get();
+        int maximum = ADAPTIVE_MAX_SECTIONS_PER_SECOND.get();
+        int perTick = ADAPTIVE_MAX_SECTIONS_PER_TICK.get();
+        int busyMs = ADAPTIVE_BUSY_TICK_THRESHOLD_MS.get();
+        return AdaptivePacing.Bounds.valid(minimum, start, maximum, perTick, busyMs)
+                ? new AdaptivePacing.Bounds(minimum, start, maximum, perTick, busyMs)
+                : null;
+    }
+
+    public static AdaptivePacing.Bounds adaptiveBounds() {
+        return adaptiveBounds;
+    }
+
     public static void setAvailable(boolean available) {
+        adaptiveBounds = available ? readAdaptiveBounds() : null;
         EarlyOptions.available = available;
     }
 
@@ -85,6 +110,7 @@ public final class EarlyOptions {
     }
 
     static void clearMixinSelection() {
+        adaptiveBounds = null;
         System.clearProperty(MIXIN_SELECTION_PROPERTY);
         System.clearProperty(PATCH_COUNTERS_PROPERTY);
         System.clearProperty(VERSION_GATE_PROPERTY);
@@ -182,9 +208,6 @@ public final class EarlyOptions {
             this.supplier = supplier;
         }
 
-        // Falls back to the default when no supplier was wired (e.g. classloader split
-        // between the early and main plugin halves means the main plugin's setSupplier
-        // wrote to a different copy of this class).
         public T get() {
             return supplier != null ? supplier.get() : defaultValue;
         }

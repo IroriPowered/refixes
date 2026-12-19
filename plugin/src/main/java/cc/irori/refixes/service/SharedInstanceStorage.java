@@ -33,6 +33,9 @@ import com.hypixel.hytale.server.core.universe.world.storage.IChunkSaver;
 import com.hypixel.hytale.server.core.universe.world.storage.component.ChunkSavingSystems;
 import it.unimi.dsi.fastutil.longs.LongList;
 import java.io.IOException;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -46,6 +49,7 @@ import java.util.function.Supplier;
 
 public final class SharedInstanceStorage implements IChunkSaver.Cubic, MetricProvider {
     private static final CompletableFuture<Void> SAVED = CompletableFuture.completedFuture(null);
+    private static final MethodHandle REFUSES_WRITES = refusesWritesHandle();
     private final IChunkSaver.Cubic saver;
     private final Store<ChunkStore> chunkStore;
     private final Map<Object, CompletableFuture<Void>> writes = new ConcurrentHashMap<>();
@@ -441,6 +445,26 @@ public final class SharedInstanceStorage implements IChunkSaver.Cubic, MetricPro
     @Override
     public void flush() throws IOException {
         saver.flush();
+    }
+
+    public boolean refusesWrites() {
+        if (REFUSES_WRITES == null) return false;
+        try {
+            return (boolean) REFUSES_WRITES.invoke(saver);
+        } catch (RuntimeException | Error e) {
+            throw e;
+        } catch (Throwable e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static MethodHandle refusesWritesHandle() {
+        try {
+            return MethodHandles.publicLookup()
+                    .findVirtual(IChunkSaver.class, "refusesWrites", MethodType.methodType(boolean.class));
+        } catch (NoSuchMethodException | IllegalAccessException e) {
+            return null;
+        }
     }
 
     @Override

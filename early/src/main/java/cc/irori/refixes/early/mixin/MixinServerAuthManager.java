@@ -31,7 +31,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-// Controls auth store priority and OAuth token support for external auth.
 @Mixin(ServerAuthManager.class)
 public abstract class MixinServerAuthManager {
 

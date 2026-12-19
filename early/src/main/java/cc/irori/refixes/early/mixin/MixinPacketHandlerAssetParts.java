@@ -1,5 +1,6 @@
 package cc.irori.refixes.early.mixin;
 
+import cc.irori.hyinit.api.IfHytale;
 import cc.irori.refixes.early.util.AssetPartSnapshots;
 import com.hypixel.hytale.protocol.CachedPacket;
 import com.hypixel.hytale.protocol.ToClientPacket;
@@ -9,6 +10,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
+@IfHytale("<0.9.0-0")
 @Mixin(PacketHandler.class)
 public abstract class MixinPacketHandlerAssetParts {
 
