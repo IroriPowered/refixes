@@ -193,6 +193,7 @@ public final class CompatibilityProbe {
             NativePatchRegression.assertParallelTask();
             if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinConfig")) ConfigGetRaceRegression.run();
             boolean builtFor = gate.startsWith("passed:");
+            if (builtFor) GeneratorBufferCapacityRegression.run(plan.get("mode").getAsString().equals("all"));
             JsonArray skippedGroups = new JsonArray();
             if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinChunkStoreLoadStateFail")) {
                 NativePatchRegression.assertLoadState();

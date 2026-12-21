@@ -232,13 +232,20 @@ public final class TargetFingerprintRegression {
         Map<?, ?> sameMinorRecovery = (Map<?, ?>) skipped.invoke(null, recovery, Set.of(), Map.of(), true);
         require(sameMinorRecovery.keySet().equals(union(defaultDestructive, "Mixins.Recovery.CorruptSectionReset")),
                 "Recovery switches stay target-only on the same minor version: " + sameMinorRecovery);
-        JsonObject flock = JsonParser.parseString("""
-                {"Mixins":{"Optimizations":{"FlockSensorGate":true}}}
+        JsonObject targetOnly = JsonParser.parseString("""
+                {"Mixins":{"Optimizations":{"FlockSensorGate":true,"GeneratorBufferCapacity":true,"SectionSerializationScratch":true}}}
                 """).getAsJsonObject();
         for (boolean sameLine : new boolean[] {false, true}) {
-            Map<?, ?> other = (Map<?, ?>) skipped.invoke(null, flock, noRuntime, Map.of(), sameLine);
+            Map<?, ?> other = (Map<?, ?>) skipped.invoke(null, targetOnly, noRuntime, Map.of(), sameLine);
             require(other.containsKey("Mixins.Optimizations.FlockSensorGate"),
                     "native flock filter and range assumptions require a built-for version");
+            require(other.containsKey("Mixins.Optimizations.GeneratorBufferCapacity"),
+                    "unchanged generator code must not opt another version into buffer sizing");
+            require(other.containsKey("Mixins.Optimizations.SectionSerializationScratch"),
+                    "section scratch must not transform an unrecognized serializer");
+            selected = (Set<?>) selection.invoke(null, targetOnly, noRuntime, other.keySet(), Set.of());
+            require(!selected.contains("MixinGeneratorBufferCapacity"),
+                    "a skipped generator switch must leave native buffer sizing in place");
         }
     }
 

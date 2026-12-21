@@ -34,6 +34,16 @@ public class EarlyConfig extends Configuration<EarlyConfig> {
             new ConfigurationKey<>("UnloadDistanceOffset", ConfigField.INTEGER, 4);
     public static final ConfigurationKey<EarlyConfig, Integer> CUBIC_VERTICAL_RADIUS =
             new ConfigurationKey<>("CubicVerticalRadius", ConfigField.INTEGER, 4);
+    public static final ConfigurationKey<EarlyConfig, Integer> GENERATOR_BUFFER_RADIUS =
+            new ConfigurationKey<>("GeneratorBufferRadius", ConfigField.INTEGER, 16);
+    public static final ConfigurationKey<EarlyConfig, Integer> GENERATOR_BUFFER_MAX_MIB =
+            new ConfigurationKey<>("GeneratorBufferMaxMiB", ConfigField.INTEGER, 16);
+    public static final ConfigurationKey<EarlyConfig, Integer> GENERATOR_BUFFER_BIOME_PERCENT =
+            new ConfigurationKey<>("GeneratorBufferBiomePercent", ConfigField.INTEGER, 32);
+    public static final ConfigurationKey<EarlyConfig, Integer> WORLD_MAP_LOOKAHEAD_CHUNKS =
+            new ConfigurationKey<>("WorldMapLookaheadChunks", ConfigField.INTEGER, 0);
+    public static final ConfigurationKey<EarlyConfig, Integer> TICK_WAIT_RECOVERY_TICKS =
+            new ConfigurationKey<>("TickWaitRecoveryTicks", ConfigField.INTEGER, 0);
 
     public static final ConfigurationKey<EarlyConfig, Integer> PATHFINDING_MAX_PATH_LENGTH =
             new ConfigurationKey<>("PathfindingMaxPathLength", ConfigField.INTEGER, 200);
@@ -82,6 +92,11 @@ public class EarlyConfig extends Configuration<EarlyConfig> {
                 VANILLA_KEEP_SPAWN_LOADED,
                 UNLOAD_DISTANCE_OFFSET,
                 CUBIC_VERTICAL_RADIUS,
+                GENERATOR_BUFFER_RADIUS,
+                GENERATOR_BUFFER_MAX_MIB,
+                GENERATOR_BUFFER_BIOME_PERCENT,
+                WORLD_MAP_LOOKAHEAD_CHUNKS,
+                TICK_WAIT_RECOVERY_TICKS,
                 PATHFINDING_MAX_PATH_LENGTH,
                 PATHFINDING_OPEN_NODES_LIMIT,
                 PATHFINDING_TOTAL_NODES_LIMIT,

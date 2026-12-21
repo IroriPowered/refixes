@@ -39,6 +39,11 @@ public final class EarlyOptions {
     public static final Value<Integer> ADAPTIVE_BUSY_TICK_THRESHOLD_MS = new Value<>(25);
     public static final Value<Integer> CHUNK_UNLOAD_OFFSET = new Value<>(4);
     public static final Value<Integer> CUBIC_VERTICAL_RADIUS = new Value<>(4);
+    public static final Value<Integer> GENERATOR_BUFFER_RADIUS = new Value<>(16);
+    public static final Value<Integer> GENERATOR_BUFFER_MAX_MIB = new Value<>(16);
+    public static final Value<Integer> GENERATOR_BUFFER_BIOME_PERCENT = new Value<>(32);
+    public static final Value<Integer> WORLD_MAP_LOOKAHEAD_CHUNKS = new Value<>(0);
+    public static final Value<Integer> TICK_WAIT_RECOVERY_TICKS = new Value<>(0);
     public static final Value<Boolean> VANILLA_KEEP_SPAWN_LOADED = new Value<>(true);
 
     /* Shared Instances */

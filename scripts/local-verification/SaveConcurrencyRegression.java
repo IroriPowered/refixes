@@ -41,7 +41,9 @@ public final class SaveConcurrencyRegression {
     public static void observeBoot(HytaleServer server) {
         String outcome;
         try {
-            check();
+            String phase = System.getProperty("local.verify.sectionSafety");
+            if (phase == null) check();
+            else SectionSafetyRegression.check(phase);
             outcome = "pass";
         } catch (AssertionError failure) {
             failure.printStackTrace();
@@ -54,6 +56,10 @@ public final class SaveConcurrencyRegression {
             JsonObject result = new JsonObject();
             result.addProperty("saveConcurrency", outcome);
             Files.writeString(Path.of("save-concurrency-result.json"), result.toString());
+            if (outcome.equals("pass") && Boolean.getBoolean("local.verify.killAfterReadback")) {
+                Files.createFile(Path.of("readback-complete"));
+                return;
+            }
             JsonObject boot = new JsonObject();
             boot.addProperty("status", "booted");
             Files.writeString(Path.of("boot-result.json"), boot.toString());
@@ -297,7 +303,7 @@ public final class SaveConcurrencyRegression {
         return blocks;
     }
 
-    private static int await(World world, ChunkStore chunks, List<Ref<ChunkStore>> sections, Predicate<ChunkSection> done)
+    static int await(World world, ChunkStore chunks, List<Ref<ChunkStore>> sections, Predicate<ChunkSection> done)
             throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         int count;
@@ -318,7 +324,7 @@ public final class SaveConcurrencyRegression {
         });
     }
 
-    private static <T> T onWorld(World world, java.util.concurrent.Callable<T> task) throws Exception {
+    static <T> T onWorld(World world, java.util.concurrent.Callable<T> task) throws Exception {
         FutureTask<T> run = new FutureTask<>(task);
         world.execute(run);
         return run.get(30, TimeUnit.SECONDS);

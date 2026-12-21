@@ -22,8 +22,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.launch.MixinInitialisationError;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
+import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 public class RefixesMixinPlugin implements IMixinConfigPlugin {
 
@@ -106,6 +108,15 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     "MixinBiomeDistanceStageLoops",
                     "MixinBiomeDistanceStageLoops$Counter",
                     "MixinBiomeDistanceStageLoops$Entries"),
+            toggle("Optimizations", "GeneratorBufferCapacity", false, "MixinGeneratorBufferCapacity"),
+            destructive(
+                    toggle(
+                            "Optimizations",
+                            "SectionSerializationScratch",
+                            false,
+                            "MixinSectionSerializationScope",
+                            "MixinBlockSectionTickScratch"),
+                    "reuses temporary storage during section encoding"),
             destructive(
                     toggle("Optimizations", "CodecMetadata", true, "MixinCodecMetadata"),
                     "changes codec metadata handling while data is saved and loaded"),
@@ -142,6 +153,9 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     "MixinAdaptiveTracker",
                     "MixinAdaptiveWorld",
                     "MixinAdaptivePing"),
+            additive(
+                    toggle("Tuning", "WorldMapLookahead", false, "MixinWorldMapLookahead"),
+                    "limits how far the world map requests terrain"),
             additive(
                     toggle(
                             "Tuning",
@@ -445,6 +459,9 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                     "MixinBodyMotionFindBase",
                     "MixinWorldPathfindingBudget"));
 
+    private static final MixinToggle BUFFER_CAPACITY = toggle("Mixins.Optimizations.GeneratorBufferCapacity");
+    private static final MixinToggle SECTION_SCRATCH = toggle("Mixins.Optimizations.SectionSerializationScratch");
+
     private static volatile List<MixinToggle> activeToggles = TOGGLES;
 
     private static final Set<String> ALL_MIXINS = allMixins();
@@ -582,6 +599,23 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
         Set<String> required = runtimeDependencies(runtimeConfig);
         Map<String, String> unmet = new LinkedHashMap<>();
         JsonObject effective = withoutUnmetDependencies(config, unmet);
+        if (toggleEnabled(effective, SECTION_SCRATCH)
+                && (overridden
+                        || !Collections.disjoint(unavailable, SECTION_SCRATCH.mixins)
+                        || !EnvironmentScratchSites.compatible())) {
+            setBoolean(effective, SECTION_SCRATCH.jsonPath, false);
+            String requirement = "both section serializers on Hytale " + targetVersion;
+            unmet.put(path(SECTION_SCRATCH), requirement);
+            warn(path(SECTION_SCRATCH) + " is off on this start because it needs " + requirement + ".");
+        }
+        if (!unchangedOnly
+                && toggleEnabled(effective, BUFFER_CAPACITY)
+                && (!Collections.disjoint(unavailable, BUFFER_CAPACITY.mixins) || !GeneratorCapacityApi.compatible())) {
+            setBoolean(effective, BUFFER_CAPACITY.jsonPath, false);
+            String requirement = "a compatible generator capacity API";
+            unmet.put(path(BUFFER_CAPACITY), requirement);
+            warn(path(BUFFER_CAPACITY) + " is off on this start because it needs " + requirement + ".");
+        }
         Set<String> selected = selection(effective, required, Set.of(), unavailable);
         Map<String, List<String>> skipped = Map.of();
         boolean sameMinor = relation == HytaleLine.Relation.NEWER_SAME_MINOR;
@@ -796,6 +830,10 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
                 skipped.put(path(toggle), List.of("flock search filtering depends on Hytale " + targetVersion));
                 continue;
             }
+            if (toggle == BUFFER_CAPACITY) {
+                skipped.put(path(toggle), List.of("generator buffer sizing depends on Hytale " + targetVersion));
+                continue;
+            }
             WorldData worldData = toggle.worldData;
             if (worldData != null && worldData.destructive()) {
                 skipped.put(
@@ -942,6 +980,14 @@ public class RefixesMixinPlugin implements IMixinConfigPlugin {
         if (mixinPackage != null && mixinClassName.startsWith(mixinPackage + "."))
             simpleName = mixinClassName.substring(mixinPackage.length() + 1);
         return enabledMixins.contains(simpleName);
+    }
+
+    @Override
+    public void preApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+        if (mixinClassName.equals(mixinPackage + ".MixinSectionSerializationScope")
+                && targetClassName.equals(
+                        "com.hypixel.hytale.server.core.universe.world.chunk.section.EnvironmentSection"))
+            EnvironmentScratchSites.apply(targetClass);
     }
 
     private static JsonObject readConfig(Path path) {

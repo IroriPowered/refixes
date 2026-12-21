@@ -15,6 +15,16 @@ The Refixes JAR must be built for the old version, since its Mixin set and finge
 
 `apply --assets Assets.zip --full-boot` checks the default and all-switch boots. On a matching server version it also starts a Quiche listener with outgoing queue limits off, verifies the 32-packet initial window and stops the server. `all` includes these checks with the same flags.
 
+## Save safety
+
+`save-safety` compares encoded section bytes with scratch reuse off and on. It reopens the world after both a normal shutdown and a forced stop. Run it separately from `all` with the matching assets for each server version.
+
+```sh
+python3 scripts/verify.py save-safety --java-home "$JAVA_HOME" \
+  --hyinit-jar Hyinit.jar --refixes-jar build/bundle/refixes-X.X.X.jar \
+  --server-jar Server.jar --assets Assets.zip --output-dir verify
+```
+
 ## Live checks
 
 `live` boots one server with assets and checks two fixes that need live stores. It adds a chunk loader, runs `/chunk unload` on its column and expects the command to succeed and the column to be loaded again. It also starts with a shared instance world whose removal Hytale has already begun and expects Refixes to leave that world to Hytale.

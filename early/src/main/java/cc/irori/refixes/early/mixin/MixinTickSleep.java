@@ -1,10 +1,14 @@
 package cc.irori.refixes.early.mixin;
 
+import cc.irori.refixes.early.EarlyOptions;
 import cc.irori.refixes.early.util.Logs;
 import cc.irori.refixes.early.util.PatchCounters;
 import com.hypixel.hytale.server.core.util.thread.TickingThread;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
+import com.llamalad7.mixinextras.sugar.ref.LocalLongRef;
 import java.util.Arrays;
 import java.util.concurrent.locks.LockSupport;
 import org.spongepowered.asm.mixin.Mixin;
@@ -30,12 +34,6 @@ public class MixinTickSleep {
     private int tickStepNanos;
 
     @Unique
-    private long refixes$tickStart;
-
-    @Unique
-    private long refixes$tickEnd;
-
-    @Unique
     private long refixes$guard;
 
     @Inject(
@@ -43,8 +41,8 @@ public class MixinTickSleep {
             at = @At(value = "INVOKE", target = "Lcom/hypixel/hytale/server/core/util/thread/TickingThread;tick(F)V"),
             require = 1,
             allow = 1)
-    private void refixes$markTickStart(CallbackInfo ci) {
-        refixes$tickStart = System.nanoTime();
+    private void refixes$markTickStart(CallbackInfo ci, @Share("refixes$tickStart") LocalLongRef tickStart) {
+        tickStart.set(System.nanoTime());
     }
 
     @Inject(
@@ -56,8 +54,15 @@ public class MixinTickSleep {
                             shift = At.Shift.AFTER),
             require = 1,
             allow = 1)
-    private void refixes$markTickEnd(CallbackInfo ci) {
-        refixes$tickEnd = System.nanoTime();
+    private void refixes$markTickEnd(
+            CallbackInfo ci,
+            @Share("refixes$tickStart") LocalLongRef tickStart,
+            @Share("refixes$spinTicks") LocalIntRef spinTicks) {
+        if (System.nanoTime() - tickStart.get() >= tickStepNanos >> 1) {
+            spinTicks.set(1 + Math.clamp(EarlyOptions.TICK_WAIT_RECOVERY_TICKS.get(), 0, 8));
+        } else if (spinTicks.get() > 0) {
+            spinTicks.set(spinTicks.get() - 1);
+        }
     }
 
     @WrapOperation(
@@ -65,15 +70,18 @@ public class MixinTickSleep {
             at = @At(value = "INVOKE", target = "Ljava/lang/Thread;onSpinWait()V"),
             require = 1,
             allow = 1)
-    private void refixes$hybridWait(Operation<Void> original) {
+    private void refixes$hybridWait(
+            Operation<Void> original,
+            @Share("refixes$tickStart") LocalLongRef tickStart,
+            @Share("refixes$spinTicks") LocalIntRef spinTicks) {
         if (PatchCounters.ENABLED) PatchCounters.TICK_WAIT.countReached();
-        if (refixes$tickEnd - refixes$tickStart >= tickStepNanos >> 1) {
+        if (spinTicks.get() > 0) {
             original.call();
             return;
         }
         long guard = refixes$guard;
         long now = System.nanoTime();
-        long park = refixes$tickStart + tickStepNanos - now - guard;
+        long park = tickStart.get() + tickStepNanos - now - guard;
         if (guard < 0L || park <= 0L) {
             original.call();
             return;

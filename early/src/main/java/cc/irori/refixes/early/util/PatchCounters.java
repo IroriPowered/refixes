@@ -29,6 +29,11 @@ public final class PatchCounters {
             "MixinCountedPixelContainerSingleton",
             "single-biome lists needed",
             "cached list reused");
+    public static final Counter GENERATOR_BUFFER_CAPACITY = new Counter(
+            "GeneratorBufferCapacity",
+            "MixinGeneratorBufferCapacity",
+            "generator buffers sized",
+            "2D buffer capacity raised");
     public static final Counter CODEC_METADATA =
             new Counter("CodecMetadata", "MixinCodecMetadata", "codec contexts created", "metadata maps shared");
     public static final Counter WORLD_MAP_EXISTING_TERRAIN = new Counter(
@@ -60,6 +65,7 @@ public final class PatchCounters {
             DEFAULT_MOVEMENT_RESISTANCE,
             FLOCK_SENSOR_GATE,
             GENERATOR_ALLOCATIONS,
+            GENERATOR_BUFFER_CAPACITY,
             CODEC_METADATA,
             ASSET_PART_SNAPSHOT_SHARING,
             EFFECT_REFRESH_SYNC,

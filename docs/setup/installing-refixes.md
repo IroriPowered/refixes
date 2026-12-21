@@ -32,7 +32,7 @@ Refixes does not read `Refixes.json` or the `Early` settings. The log shows what
 
 ## Compatibility
 
-Refixes 0.10.5 is built for Hytale 0.8.3 and 0.9.0-pre.2. At startup it compares a server older than 0.9 with 0.8.3, and 0.9 or newer with 0.9.0-pre.2. [Other server versions](#other-server-versions) changes what runs on a version it was not built for.
+Refixes 0.10.6 is built for Hytale 0.8.3 and 0.9.0-pre.2. At startup it compares a server older than 0.9 with 0.8.3, and 0.9 or newer with 0.9.0-pre.2. [Other server versions](#other-server-versions) changes what runs on a version it was not built for.
 
 | Hytale version | Early patches by default |
 | --- | --- |
@@ -59,10 +59,13 @@ These run only on Hytale 0.8.3, 0.9.0-pre.2 or a hotfix of 0.9.0-pre.2, unless `
 
 - All `Mixins.Recovery` switches, with the reason `Recovery switches change how Hytale handles failures<...>`.
 - `Mixins.Optimizations.FlockSensorGate`, with the reason `flock search filtering depends on Hytale <target>`.
+- `Mixins.Optimizations.GeneratorBufferCapacity`, with the reason `generator buffer sizing depends on Hytale <target>`.
 - Runtime features that rewrite saves: `Runtime.Recovery.UnknownBlockCleaner` and `Runtime.Compatibility.TickThrottledCleanup`, with `[Refixes] <feature> is off on this start. It <effect>, so it runs only on Hytale 0.8.3 and 0.9.0-pre.2<...>`.
-- Patches that delete, move or rewrite data: `Mixins.Correctness.StorageOrdering`, `RemovalSystem`, `WorldTransfer`, `Mixins.Optimizations.CodecMetadata`, `Mixins.Features.SharedInstanceStorage`, `SharedInstances`, `Mixins.Compatibility.AiTickThrottler` and `UnknownBlockCleaner`, with the reason `<...> switches that delete, move or rewrite world data apply only on Hytale <target>`.
+- Patches that delete, move or rewrite data: `Mixins.Correctness.StorageOrdering`, `RemovalSystem`, `WorldTransfer`, `Mixins.Optimizations.CodecMetadata`, `SectionSerializationScratch`, `Mixins.Features.SharedInstanceStorage`, `SharedInstances`, `Mixins.Compatibility.AiTickThrottler` and `UnknownBlockCleaner`, with the reason `<...> switches that delete, move or rewrite world data apply only on Hytale <target>`.
 
-These world-data switches run on a newer version of the same minor version when their Hytale code is unchanged: `Mixins.Correctness.ChunkSaveQueueOrder`, `ChunkSaveConcurrency`, `BlockChangeSaving`, `ChunkStoreSectionBackoffDeadlock`, `WorldOwnership`, `Mixins.Features.OriginRetention` and `Mixins.Tuning.WorldMapExistingTerrain`. On a newer minor version with `"AllNewerVersions"` they stay off with the reason `<...> switches that write, load or order world data apply only on Hytale <minor> versions`.
+Even with `"AllPatches"`, [`GeneratorBufferCapacity`](/mod/refixes/patches#optimizations) needs a compatible generator capacity API, and `SectionSerializationScratch` stays off on any version other than these. An unreadable Hytale version never allows early patches.
+
+These world-data switches run on a newer version of the same minor version when their Hytale code is unchanged: `Mixins.Correctness.ChunkSaveQueueOrder`, `ChunkSaveConcurrency`, `BlockChangeSaving`, `ChunkStoreSectionBackoffDeadlock`, `WorldOwnership`, `Mixins.Features.OriginRetention`, `Mixins.Tuning.WorldMapExistingTerrain` and `WorldMapLookahead`. On a newer minor version with `"AllNewerVersions"` they stay off with the reason `<...> switches that write, load or order world data apply only on Hytale <minor> versions`.
 
 ## Other server versions
 

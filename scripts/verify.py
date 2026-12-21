@@ -23,7 +23,7 @@ PROBE_SOURCES = (
     "RegressionRunner", "HyinitLaunchState", "PacketStringSizeRegression",
     "SectionPacketViewersRegression", "PluginManifestRegression", "FluidSerializeRegression",
     "SectionMemoryRegression", "EntityReuseRegression", "FlockGateRegression", "EffectRefreshRegression",
-    "WorldMapRetryRegression",
+    "WorldMapRetryRegression", "GeneratorBufferCapacityRegression",
     "ReadOnlyUnloadRegression", "RetainedColumnReloadRegression", "ConfigGetRaceRegression",
     "MixinConfigGetRace", "MixinRetainedSectionFailure",
 )
@@ -102,6 +102,8 @@ def arguments():
         "regressions: plain JVM tests. queue-limits: outgoing queue limits in Hyinit JVMs. "
         "backports: two asset boots, with the pre-release backport switches on and off, that check each "
         "backported fix, run by all when --assets is given. "
+        "save-safety: separate disposable RocksDb worlds for section byte parity, ordered re-save, clean restart and "
+        "process kill after confirmed readback. Explicit only, never included in all. "
         "save-concurrency: three asset boots, with default settings, with Correctness.ChunkSaveConcurrency off and with Correctness.BlockChangeSaving off, that check how many "
         "dirty sections start to save while the disk is busy, run by all when --assets is given. "
         "world-reuse: an asset boot that removes a world with DeleteOnRemove while its stopped thread is held, makes a "
@@ -115,7 +117,7 @@ def arguments():
         "worksheet: the Hytale changes behind each changed mixin, not part of all. "
         "live: one asset boot that runs /chunk unload on a chunk loader column and leaves a shared instance world "
         "that Hytale already removes to Hytale, not part of all."))
-    parser.add_argument("command", choices=("apply", "regressions", "queue-limits", "backports", "save-concurrency", "world-reuse", "restored", "worksheet", "live", "all"))
+    parser.add_argument("command", choices=("apply", "regressions", "queue-limits", "backports", "save-concurrency", "save-safety", "world-reuse", "restored", "worksheet", "live", "all"))
     for name in ("java-home", "hyinit-jar", "refixes-jar", "server-jar", "output-dir"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--baseline-server-jar", type=Path, help="pinned server JAR, required by worksheet")
@@ -157,7 +159,7 @@ def stop(process):
             pass
 
 
-def run(ctx, name, command, cwd, boot=False, codes=(0,)):
+def run(ctx, name, command, cwd, boot=False, codes=(0,), kill_after_readback=False):
     command = list(map(str, command))
     log_path = ctx.out / "logs" / (name + ".log")
     print(f"[{name}] {shlex.join(command)}", flush=True)
@@ -170,6 +172,10 @@ def run(ctx, name, command, cwd, boot=False, codes=(0,)):
         try:
             while process.poll() is None:
                 now = time.monotonic()
+                if kill_after_readback and (cwd / "readback-complete").is_file():
+                    process.kill()
+                    process.wait(timeout=10)
+                    break
                 if boot and ready is None and (cwd / "boot-result.json").is_file():
                     ready = now
                 if ready is not None and stopping is None and now - ready >= ctx.args.live_seconds:
@@ -190,7 +196,10 @@ def run(ctx, name, command, cwd, boot=False, codes=(0,)):
     if process.returncode not in codes:
         print(log_path.read_text(errors="replace")[-12000:], file=sys.stderr, flush=True)
         raise Failure(f"{name} exited {process.returncode}, inspect {log_path}")
-    if boot:
+    if kill_after_readback:
+        if process.returncode != -signal.SIGKILL or not (cwd / "readback-complete").is_file():
+            raise Failure(f"{name}: expected process kill after readback")
+    elif boot:
         text = log_path.read_text(errors="replace")
         if stopping is None or "Shutdown completed!" not in text or any(marker in text for marker in (
                 "Exception while shutting down:", "Forcing shutdown!", "Failed to shutdown ", "Failed to run task!")):
@@ -455,18 +464,60 @@ def backports(ctx):
         raise Failure("; ".join(failures))
 
 
-def save_concurrency(ctx):
+def save_probe(ctx):
     if ctx.args.assets is None:
-        raise Failure("save-concurrency needs --assets")
+        raise Failure("save verification needs --assets")
     assets = ctx.args.assets.expanduser().resolve()
     classes = ctx.out / "save-concurrency-classes"
-    javac(ctx, "compile-save-concurrency", ctx.jars, classes, fixtures(("SaveConcurrencyRegression", "MixinSaveConcurrencyServer")))
+    javac(ctx, "compile-save-concurrency", ctx.jars, classes,
+          fixtures(("SaveConcurrencyRegression", "SectionSafetyRegression", "MixinSaveConcurrencyServer")))
     helper = ctx.out / "save-concurrency-verification.jar"
     probe_jar(classes, helper, "SaveConcurrencyRegression", ["MixinSaveConcurrencyServer"])
     java = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m", "-XX:ActiveProcessorCount=2",
             f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}", "-Djava.awt.headless=true", "-Djoml.nounsafe=true",
             "--add-opens", "java.base/sun.misc=ALL-UNNAMED", "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED"]
     launch = ["-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"]
+    return assets, helper, java, launch
+
+
+def save_safety(ctx):
+    assets, helper, java, launch = save_probe(ctx)
+    reference = None
+    for mode in ("reference", "clean", "kill"):
+        runtime = server_dir(ctx, ctx.out / "runtime" / mode, helper)
+        config = runtime / "mods" / "IroriPowered_Refixes"
+        config.mkdir(parents=True)
+        scratch = config / "Refixes.json"
+        for phase in (("reference",) if mode == "reference" else ("write", "reopen")):
+            enabled = phase == "write"
+            crash = enabled and mode == "kill"
+            scratch.write_text(json.dumps({"Mixins": {"Optimizations": {"SectionSerializationScratch": enabled}}}) + "\n")
+            for name in ("boot-result.json", "save-concurrency-result.json", "readback-complete"):
+                (runtime / name).unlink(missing_ok=True)
+            label = f"section-{mode}-{phase}"
+            run(ctx, label, [*java, f"-Dlocal.verify.sectionSafety={phase}",
+                             f"-Dlocal.verify.killAfterReadback={str(crash).lower()}", *launch,
+                             f"--assets={assets}", "--auth-mode=offline", f"--bind={ctx.args.bind}",
+                             f"--prefab-cache={runtime / 'prefab-cache'}", "--disable-cpb-build", "--disable-file-watcher"],
+                runtime, boot=True, codes=(-signal.SIGKILL,) if crash else (0,), kill_after_readback=crash)
+            outcome = read_json(runtime / "save-concurrency-result.json").get("saveConcurrency")
+            if outcome != "pass":
+                raise Failure(f"{label}: {outcome}")
+            if phase != "reopen":
+                data = (runtime / "section-fixtures.bin").read_bytes()
+                if not data or (reference is not None and data != reference):
+                    raise Failure(f"{label}: serialized sections differ from native scratch-off output")
+                reference = data
+                ctx.phases[label]["fixtureSha256"] = hashlib.sha256(data).hexdigest()
+            ctx.phases[label]["check"] = outcome
+            ctx.save()
+        if not ctx.args.keep_runtime:
+            for name in ("universe", "prefab-cache"):
+                shutil.rmtree(runtime / name, ignore_errors=True)
+
+
+def save_concurrency(ctx):
+    assets, helper, java, launch = save_probe(ctx)
     failures = []
     modes = {"off": {"ChunkSaveConcurrency": False}, "blockchange-off": {"BlockChangeSaving": False}}
     for mode in ("on", "off", "blockchange-off"):
@@ -936,7 +987,7 @@ def live(ctx):
 
 COMMANDS = {"apply": apply, "regressions": regressions, "queue-limits": queue_limits,
             "backports": backports, "save-concurrency": save_concurrency, "world-reuse": world_reuse,
-            "restored": restored, "worksheet": worksheet,
+            "save-safety": save_safety, "restored": restored, "worksheet": worksheet,
             "live": live}
 
 
@@ -975,6 +1026,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     failed = []
     skipped = ("worksheet", "live") if args.assets else ("worksheet", "live", "backports", "save-concurrency", "world-reuse", "restored")
+    skipped += ("save-safety",)
     for command in [name for name in COMMANDS if name not in skipped] if args.command == "all" else (args.command,):
         out = output / command
         try:

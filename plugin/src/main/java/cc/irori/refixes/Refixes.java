@@ -253,6 +253,13 @@ public class Refixes extends JavaPlugin {
                 () -> config.getValue(EarlyConfig.ADAPTIVE_BUSY_TICK_THRESHOLD_MS));
         EarlyOptions.CHUNK_UNLOAD_OFFSET.setSupplier(() -> config.getValue(EarlyConfig.UNLOAD_DISTANCE_OFFSET));
         EarlyOptions.CUBIC_VERTICAL_RADIUS.setSupplier(() -> config.getValue(EarlyConfig.CUBIC_VERTICAL_RADIUS));
+        EarlyOptions.GENERATOR_BUFFER_RADIUS.setSupplier(() -> config.getValue(EarlyConfig.GENERATOR_BUFFER_RADIUS));
+        EarlyOptions.GENERATOR_BUFFER_MAX_MIB.setSupplier(() -> config.getValue(EarlyConfig.GENERATOR_BUFFER_MAX_MIB));
+        EarlyOptions.GENERATOR_BUFFER_BIOME_PERCENT.setSupplier(
+                () -> config.getValue(EarlyConfig.GENERATOR_BUFFER_BIOME_PERCENT));
+        EarlyOptions.WORLD_MAP_LOOKAHEAD_CHUNKS.setSupplier(
+                () -> config.getValue(EarlyConfig.WORLD_MAP_LOOKAHEAD_CHUNKS));
+        EarlyOptions.TICK_WAIT_RECOVERY_TICKS.setSupplier(() -> config.getValue(EarlyConfig.TICK_WAIT_RECOVERY_TICKS));
         EarlyOptions.VANILLA_KEEP_SPAWN_LOADED.setSupplier(
                 () -> config.getValue(EarlyConfig.VANILLA_KEEP_SPAWN_LOADED));
 

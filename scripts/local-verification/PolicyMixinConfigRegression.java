@@ -38,6 +38,9 @@ public final class PolicyMixinConfigRegression {
     private static final String CONFIG = "mods/IroriPowered_Refixes/Refixes.json";
     private static final String MIXIN_PACKAGE = "cc.irori.refixes.early.mixin";
     private static final String SERVER_VERSION = "refixes.policy.serverVersion";
+    private static final String GENERATOR_ALL = """
+            {"OtherServerVersions":"AllPatches","Mixins":{"Optimizations":{"GeneratorBufferCapacity":true}}}
+            """;
 
     public static void main(String[] args) throws Exception {
         if (args.length > 0) {
@@ -66,6 +69,8 @@ public final class PolicyMixinConfigRegression {
         runInWorkingDirectory("version-accepted", HytaleLine.V08.target());
         runInWorkingDirectory("version-accepted", HytaleLine.V09.target());
         runInWorkingDirectory("version-accepted", HytaleLine.V09.target() + ".1");
+        runInWorkingDirectory("version-incompatible-generator", HytaleLine.V08.target());
+        runInWorkingDirectory("version-incompatible-generator", "0.8.0-pre.7");
         runInWorkingDirectory("version-newer-minor", "0.10.0");
         runInWorkingDirectory("version-unreadable", HytaleLine.V08.target() + ".1");
         runInWorkingDirectory("version-newer-minor", "0.10.0-pre.1");
@@ -94,7 +99,8 @@ public final class PolicyMixinConfigRegression {
         String classPath = absoluteClassPath();
         List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString()));
         if (serverVersion != null) {
-            classPath = serverStub(workingDirectory, serverVersion) + System.getProperty("path.separator") + classPath;
+            Path stub = serverStub(workingDirectory, serverVersion, scenario.equals("version-incompatible-generator"));
+            classPath = stub + System.getProperty("path.separator") + classPath;
             command.add("-D" + SERVER_VERSION + "=" + serverVersion);
         }
         command.addAll(List.of("-cp", classPath, PolicyMixinConfigRegression.class.getName(), scenario));
@@ -109,7 +115,7 @@ public final class PolicyMixinConfigRegression {
         }
     }
 
-    private static Path serverStub(Path directory, String version) throws Exception {
+    private static Path serverStub(Path directory, String version, boolean incompatibleGenerator) throws Exception {
         Manifest manifest = new Manifest();
         manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
         manifest.getMainAttributes().put(Attributes.Name.IMPLEMENTATION_VERSION, version);
@@ -120,6 +126,14 @@ public final class PolicyMixinConfigRegression {
             output.putNextEntry(new JarEntry("com/hypixel/hytale/Main.class"));
             main.transferTo(output);
             output.closeEntry();
+            if (incompatibleGenerator) {
+                String generator = "com/hypixel/hytale/builtin/hytalegenerator/engine/chunkgenerator/StagedChunkGenerator";
+                try (InputStream incompatible = PolicyMixinConfigRegression.class.getResourceAsStream("/" + generator + ".class")) {
+                    output.putNextEntry(new JarEntry(generator + "$Builder.class"));
+                    incompatible.transferTo(output);
+                    output.closeEntry();
+                }
+            }
         }
         return jar;
     }
@@ -152,11 +166,11 @@ public final class PolicyMixinConfigRegression {
             case "failed-write" -> verifyFailedWrite(config);
             case "all-disabled" -> verifyAllDisabled(config);
             case "version-accepted" -> verifyVersionAccepted(config);
+            case "version-incompatible-generator" -> verifyIncompatibleGenerator(config);
             case "version-dropped-line" -> verifyVersionRejected(config, "{}",
                     "is older than " + HytaleLine.V08.target() + ", the version this Refixes build was made for. Early patches apply on older"
                             + " versions only when OtherServerVersions is AllPatches.");
-            case "version-dropped-line-all" -> verifyVersionRejected(config,
-                    "{\"OtherServerVersions\":\"AllPatches\"}",
+            case "version-dropped-line-all" -> verifyVersionRejected(config, GENERATOR_ALL,
                     "is older than " + HytaleLine.V08.target() + ", the version this Refixes build was made for.");
             case "version-older-08" -> verifyVersionRejected(config, RETIRED_ONLY,
                     "is older than " + HytaleLine.V08.target() + ", the version this Refixes build was made for. Early patches apply on older"
@@ -175,8 +189,7 @@ public final class PolicyMixinConfigRegression {
                             + " AllNewerVersions or AllPatches.");
             case "version-unreadable" -> verifyVersionRejected(config, "{}",
                     "Refixes cannot compare the Hytale version " + serverVersion() + " with ");
-            case "version-unreadable-all" -> verifyVersionRejected(config,
-                    "{\"OtherServerVersions\":\"AllPatches\"}",
+            case "version-unreadable-all" -> verifyVersionRejected(config, GENERATOR_ALL,
                     "Refixes cannot compare the Hytale version " + serverVersion() + " with ");
             case "version-never" -> verifyVersionRejected(config,
                     "{\"OtherServerVersions\":\"Never\"}",
@@ -189,7 +202,10 @@ public final class PolicyMixinConfigRegression {
                     "Refixes.json: Used the default for invalid value OtherServerVersions=\"AllNewerVersion\". The file is"
                             + " unchanged on this start");
             case "version-override-new-key" -> verifyVersionOverride(config,
-                    "{\"OtherServerVersions\":\"allpatches\",\"Mixins\":{\"Recovery\":{\"ShutdownSaveTimeout\":true}}}",
+                    """
+                    {"OtherServerVersions":"allpatches","Mixins":{"Recovery":{"ShutdownSaveTimeout":true},
+                     "Optimizations":{"GeneratorBufferCapacity":true}}}
+                    """,
                     "Version gate overridden for Hytale 0.8.0-pre.7 by OtherServerVersions=AllPatches");
             case "version-override-dependency" -> verifyVersionOverrideDependency(config);
             case "version-unchanged-unavailable" -> verifyVersionUnchangedUnavailable(config, null);
@@ -534,6 +550,35 @@ public final class PolicyMixinConfigRegression {
         Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
         require(applies(plugin, apply, "MixinWorldTransfer"), "supported version must apply the configured selection");
         require(!Files.exists(config), "a start without settings must not write the config");
+        requireGenerator(plugin, apply, GeneratorState.OFF);
+        Files.writeString(config, """
+                {"Mixins":{"Optimizations":{"GeneratorBufferCapacity":true}}}
+                """);
+        type.getMethod("onLoad", String.class).invoke(plugin, MIXIN_PACKAGE);
+        requireGenerator(plugin, apply, GeneratorState.ENABLED);
+    }
+
+    private enum GeneratorState { OFF, ENABLED, SKIPPED }
+
+    private static void requireGenerator(Object plugin, Method apply, GeneratorState expected) throws Exception {
+        String mixin = "MixinGeneratorBufferCapacity";
+        boolean selected = expected == GeneratorState.ENABLED;
+        require(EarlyOptions.isMixinEnabled(mixin) == selected && applies(plugin, apply, mixin) == selected,
+                "expected generator buffer sizing to be " + expected + " on " + serverVersion());
+        require(EarlyOptions.skippedSwitches().contains("Mixins.Optimizations.GeneratorBufferCapacity")
+                        == (expected == GeneratorState.SKIPPED),
+                "wrong generator skip state on " + serverVersion() + ": " + EarlyOptions.skippedSwitches());
+    }
+
+    private static void verifyIncompatibleGenerator(Path config) throws Exception {
+        Files.writeString(config, GENERATOR_ALL);
+        Class<?> type = Class.forName(PLUGIN);
+        Object plugin = type.getConstructor().newInstance();
+        type.getMethod("onLoad", String.class).invoke(plugin, MIXIN_PACKAGE);
+        Method apply = type.getMethod("shouldApplyMixin", String.class, String.class);
+        requireGenerator(plugin, apply, GeneratorState.SKIPPED);
+        require(applies(plugin, apply, "MixinMountPlugin"), "an incompatible generator must not disable unrelated patches");
+        require(Files.readString(config).equals(GENERATOR_ALL), "an incompatible generator must preserve the opt-in");
     }
 
     private static void verifyVersionRejected(Path config, String original, String reason) throws Exception {
@@ -571,7 +616,9 @@ public final class PolicyMixinConfigRegression {
     }
 
     private static void verifyVersionUnchangedApplied(Path config) throws Exception {
-        Files.writeString(config, "{\"OtherServerVersions\":\"AllNewerVersions\"}");
+        Files.writeString(config, """
+                {"OtherServerVersions":"AllNewerVersions","Mixins":{"Optimizations":{"GeneratorBufferCapacity":true}}}
+                """);
         Map<String, Object> check = new HashMap<>();
         check.put("jar", "refixes.jar");
         check.put("pluginId", "IroriPowered:Refixes");
@@ -594,6 +641,7 @@ public final class PolicyMixinConfigRegression {
                 "AllNewerVersions on Hytale " + version + " must apply the unchanged MixinChunkTrackerQueryReentry");
         require(!applies(plugin, apply, "MixinChunkSaveQueueOrder"),
                 "AllNewerVersions on Hytale " + version + " must leave out the world data switch ChunkSaveQueueOrder");
+        requireGenerator(plugin, apply, GeneratorState.SKIPPED);
     }
 
     private static void verifyVersionOverride(Path config, String original, String logged) throws Exception {
@@ -611,6 +659,12 @@ public final class PolicyMixinConfigRegression {
                 "override value must survive serialization: " + saved);
         require(saved.getAsJsonObject("Mixins").getAsJsonObject("Recovery").get("ShutdownSaveTimeout").getAsBoolean(),
                 "toggle intent must survive serialization");
+        requireGenerator(plugin, apply, GeneratorState.ENABLED);
+        saved.getAsJsonObject("Mixins").getAsJsonObject("Optimizations").addProperty("GeneratorBufferCapacity", false);
+        Files.writeString(config, saved.toString());
+        type.getMethod("onLoad", String.class).invoke(plugin, MIXIN_PACKAGE);
+        require(applies(plugin, apply, "MixinStoreShutdown"), "turning off generator sizing must keep the override active");
+        requireGenerator(plugin, apply, GeneratorState.OFF);
     }
 
     private static void verifyVersionOverrideDependency(Path config) throws Exception {

@@ -88,6 +88,8 @@ The **0.8 only** switches that are `false` in the table are off until you turn t
 | `DefaultMovementResistance` | `false` | Shares one default movement resistance for NPC pushes. |
 | `FlockSensorGate` | `false` | Skips eligible flock searches when every NPC in the sensor's cached range already has a flock membership. Checks the current entries on each search. Sensor visualization uses the normal search. Follows the [exact-version rule](/mod/refixes/installing-refixes#exact-version-switches), including pre-release hotfixes. |
 | `GeneratorAllocations` | `false` | Cuts garbage from the biome distance pass of `HytaleGenerator` worlds without changing the terrain. |
+| `GeneratorBufferCapacity` | `false` | Keeps more biome data while `HytaleGenerator` (V2) worlds generate, so the generator computes it again less often. [`Early.GeneratorBufferMaxMiB`](/mod/refixes/configuration#early-patches) caps the extra memory and [`Early.GeneratorBufferBiomePercent`](/mod/refixes/configuration#early-patches) divides it. Follows the [exact-version rule](/mod/refixes/installing-refixes#exact-version-switches), including pre-release hotfixes. |
+| `SectionSerializationScratch` | `false` | Reuses temporary arrays while block and environment sections are encoded for saving. Every encoded section still gets its own result, so the saved bytes are unchanged. Follows the [exact-version rule](/mod/refixes/installing-refixes#exact-version-switches). |
 | `CodecMetadata` | `true` | Reduces memory allocated for metadata during saves and loads. |
 | `AssetPartSnapshotSharing` | `false` | **0.8 only:** Reuses identical asset part packets across joining clients at the cost of comparing every byte. The patch does not fit Hytale 0.9, where the switch does nothing. |
 | `SectionPacketCacheRelease` | `false` | Frees each section's cached chunk, fluid and environment packet after it is built, so the copies do not stay in memory. Players who see a section again cause it to be serialized again. |
@@ -96,6 +98,16 @@ The **0.8 only** switches that are `false` in the table are off until you turn t
 | `EntityUpdateReuse` | `false` | Reuses each player's entity update containers instead of allocating new ones every tick. |
 
 `AssetPartSnapshotSharing` has not been benchmarked.
+
+`GeneratorBufferCapacity` reduced the time to fill a radius of 12 chunks in a V2 Seedling world on Hytale 0.9.0-pre.2. With the switch off the mean was 38.4 s. With it on at the default budget of 16 MiB and 32% for Biome, the mean was 24.7 s. Four pairs passed the timing checks. Within those pairs the saving was 14.0 s [12.2, 15.8]. The two means include all accepted runs, not just complete pairs.
+
+Compared with a 32 MiB budget that gave both buffers the same number of extra containers (`GeneratorBufferBiomePercent` set to `-1`), the default budget filled the view 0.66 s [0.24, 1.07] faster in 3 pairs and used 14.2 MiB [12.5, 15.9] less heap at the end of the fill in 6 pairs. An earlier test of that 32 MiB setting found no measurable speedup on Hytale 0.8.3.
+
+`GeneratorBufferCapacity` leaves custom buffer capacity functions alone. If the generator builder or capacity API is missing or incompatible, Refixes skips just this optimization without changing your setting. Even with `"AllPatches"`, it logs `[Refixes] Mixins.Optimizations.GeneratorBufferCapacity is off on this start because it needs a compatible generator capacity API.`
+
+`SectionSerializationScratch` reduced allocation per saved section on RocksDB save threads by 9.0% [8.8, 9.2] on Hytale 0.8.3 and 8.9% [8.6, 9.2] on 0.9.0-pre.2. Allocation across the process fell by about 3%. Each version had 6 pairs of runs with saving on, a 60 s flight at view radius 12 and 40 s after the flight. We found no measurable change in garbage collection pauses, resident memory or world busy time.
+
+If the startup check fails, Refixes keeps Hytale's serializers and logs `[Refixes] Mixins.Optimizations.SectionSerializationScratch is off on this start because it needs both section serializers on Hytale <target>.`
 
 `EffectRefreshSync` holds back a timer refresh only when a hidden effect is renewed with a longer time. Hidden means the effect has no status icon, no visual or sound effects, no model or cosmetic change and no stats, and is neither a debuff nor invulnerability. Shorter timers, removals and every other effect go out as Hytale sends them. Fewer updates do not necessarily mean a similar reduction in network traffic because repeated data compresses well.
 
@@ -110,10 +122,15 @@ The **0.8 only** switches that are `false` in the table are off until you turn t
 | `ChunkStreaming` | `false` | Applies [section send limits and generation radius](/mod/refixes/configuration#early-patches). |
 | `AdaptiveChunkStreaming` | `false` | Adjusts [section send limits](/mod/refixes/configuration#early-patches) for remote players as network queues and world tick load change. Leaves LAN and local players alone. `ChunkStreaming` takes priority if both are on. |
 | `WorldMapExistingTerrain` | `false` | Draws the map from existing chunk columns only and does not generate new ones. A tile stays black until its column and the eight around it have generated, so the outer edge of generated terrain is not drawn. The map can load or generate the surface sections of those columns. In a world that does not save its chunks, a column that unloads while its tile is being drawn can generate again. If a neighboring column disappears during rendering, the map retries the tile. A refresh keeps the old tile until the new image arrives. Fixed-area maps are unchanged. |
+| `WorldMapLookahead` | `false` | Limits the radius of map tiles that the world map requests to [`Early.WorldMapLookaheadChunks`](/mod/refixes/configuration#early-patches). Tiles at the edge still read the neighboring chunk columns. The server keeps its shared map images for Hytale's own radius. Fixed-area maps and a map view radius set by an admin are unchanged. |
 | `CubicVerticalRadius` | `false` | In worlds that load single sections (RocksDB storage with a cubic generator, such as Flat, Void and CubicTest), limits each player's view to [`Early.CubicVerticalRadius`](/mod/refixes/configuration#early-patches) sections above and below, for loading, unloading and generation. |
-| `TickWait` | `true` | After a tick that took less than half the tick interval, Refixes can sleep through part of Hytale's spin wait to save CPU. If nine 100 us test sleeps overshoot by more than 500 us at the median, Refixes keeps Hytale's spin and logs `[Refixes-Early] TickWait: a 100 us park typically overshot by <n> us here, keeping vanilla's tick spin`. |
+| `TickWait` | `true` | After a tick that took less than half the tick interval, Refixes can sleep through part of Hytale's spin wait to save CPU. If nine 100 us test sleeps overshoot by more than 500 us at the median, Refixes keeps Hytale's spin and logs `[Refixes-Early] TickWait: a 100 us park typically overshot by <n> us here, keeping vanilla's tick spin`. [`Early.TickWaitRecoveryTicks`](/mod/refixes/configuration#early-patches) keeps the spin for a few light ticks after a heavy one. |
 | `PathfindingLimits` | `false` | Applies the per-search `Early.Pathfinding*` limits. |
 | `QuicInitialCongestionWindow` | `false` | Applies [`Early.QuicInitialCongestionWindowPackets`](/mod/refixes/configuration#quic-congestion-window) to new QUIC connections. |
+
+`WorldMapLookahead` trades map coverage for less work generating terrain. At view radius 24, setting `Early.WorldMapLookaheadChunks` to `12` instead of Hytale's radius of 32 cut tile requests by about 45%. Process CPU fell by 18.3% [17.0, 19.6] on Hytale 0.8.3 and 17.8% [16.0, 19.5] on 0.9.0-pre.2. World busy time fell by 0.67 and 0.47 ms per tick respectively. Each version had 4 pairs of 90 s flights over new terrain with one simulated player. Resident memory did not change measurably. Players see less of the map and some tiles at the leading edge appeared 1 to 2 seconds later.
+
+`Early.TickWaitRecoveryTicks` can help when load comes in bursts. On one host with an 18 ms burst every fourth tick, setting it to `3` instead of `0` reduced busy time on the first light tick after each burst by 2.03 ms [1.76, 2.30] on Hytale 0.8.3 and 2.14 ms [1.49, 2.80] on 0.9.0-pre.2 (6 pairs per version). The world used as much CPU during the bursts as with `TickWait` off. This measured time spent in a tick, not player latency.
 
 With `ChunkStreaming`, the per-second limit is set once when a player joins. The per-tick limit is set again in each world the player enters, from that world's storage. A per-tick value set with `/chunk maxsendrate` stays across world changes unless it equals the value Refixes set last.
 
@@ -123,33 +140,40 @@ Adaptive streaming needs packet statistics on the Chunks channel. Some transport
 
 ## Measured effect
 
-All results are for Refixes 0.10.4. Values in brackets are 95% intervals. Hytale 0.8.2 and 0.9.0-pre.1.1 were never measured against each other, so no result here compares the two server versions. "Hytale alone" is the same server started through Hyinit without Refixes. World busy time is the time the world thread spends working inside a tick.
+The four opt-in results above come from Refixes 0.10.6 development builds, not the release JAR. Each comparison paired runs on the same host and Hytale version. Brackets give 95% confidence intervals for the mean paired difference. A pair of runs counts as one observation, not each tick or section.
 
-**Flight.** One simulated player flew 5 minutes at 13 blocks per second across new terrain at view radius 12, in a fresh world with the default generator on RocksDB storage (what the main world of a new server uses), on one machine with 8 CPU cores per server and a 4 GB heap unless a cell says 12 GB. Ranges cover Hytale 0.8.2 and 0.9.0-pre.1.1. Each cell gives Hytale alone first, then Refixes. Lower, higher and less describe Refixes.
+The flight and NPC tables below compare Refixes 0.10.5 at its defaults with the same server started through Hyinit without Refixes. They do not measure the four opt-in changes. Each Hytale version was tested separately. World busy time is the time the world thread spends working inside a tick.
 
-| Measurement | Result |
-| --- | --- |
-| World busy time per tick | 10% to 12% lower |
-| World thread CPU per tick | 8.9 to 9.3 ms against 5.1 to 5.3 ms, about 3.9 to 4.0 ms less (43%) |
-| Process CPU | 1.19 to 1.26 against 1.09 to 1.16 cores (0.10 cores, 8% less). With a 12 GB heap 0.06 cores, about 5% less |
-| Heap after a collection | Hytale alone filled the 4 GB heap. With Refixes it stayed at 1.6 to 1.9 GB with either heap size |
-| Total GC pause | 1.3 to 1.8 s against 1.0 to 1.1 s with a 4 GB heap, which Hytale alone filled (29% to 41% less). With a 12 GB heap about a quarter to a third less (0.64 to 0.70 s against 0.47 s) |
-| Allocation | World thread 16% to 18% higher, process 15% higher, with either heap size |
-| Disk written, flight start to server exit | 2.2 GB against 3.4 GB. Refixes wrote about 1.25 GB more. Bytes written, not world size |
+**Flight.** One simulated player flew 5 minutes at 13 blocks per second across new terrain at view radius 12, in a fresh world with the default generator on RocksDB storage (what the main world of a new server uses), on one machine with 8 CPU cores per server and a 4 GB heap unless a row says 12 GB. Each version had 5 pairs of runs with 4 GB and 3 pairs with 12 GB. Each cell gives Hytale alone first, then Refixes. Lower, higher and less describe Refixes.
 
-Most of the world thread CPU saving is the wait before each tick, where Hytale spins for about 3 ms and Refixes sleeps (`TickWait`). It does not grow with load.
-
-**NPC test scene.** 250 idle sheep 7 chunks from one simulated player and outside entity tracking, flat world on `Hytale` storage (the `ChunkStorage` type of stock instance worlds), chunk saving on, 30 TPS, 4 GB heap, 8 CPU cores, 20-second window, one machine. The versions ran one after the other.
-
-| Change with Refixes | Hytale 0.8.2 | Hytale 0.9.0-pre.1.1 |
+| Measurement | Hytale 0.8.3 | Hytale 0.9.0-pre.2 |
 | --- | --- | --- |
-| World thread CPU per tick | 6.67 ms against 3.71 ms, 2.95 ms less [2.88, 3.03] (-44%) | 6.62 ms against 3.47 ms, 3.15 ms less [3.06, 3.23] (-48%) |
-| World busy time per tick | +0.37 ms [0.30, 0.43] (+11%) | +0.19 ms [0.10, 0.27] (+6%) |
-| Process CPU | 0.144 cores less [0.139, 0.149] | 0.143 cores less [0.138, 0.149] |
+| World thread CPU per tick | 9.04 ms against 5.13 ms, 3.91 ms less [3.77, 4.04] (-43%) | 8.88 ms against 5.17 ms, 3.71 ms less [3.58, 3.84] (-42%) |
+| World busy time per tick | 5.84 ms against 5.24 ms, 0.60 ms less [0.45, 0.75] (-10%) | 5.67 ms against 5.26 ms, 0.40 ms less [0.28, 0.53] (-7%) |
+| Process CPU | 1.201 against 1.104 cores, 0.097 less [0.084, 0.111] (-8%) | 1.199 against 1.123 cores, 0.075 less [0.064, 0.087] (-6%) |
+| Largest heap after a collection | 4,015 MB against 1,974 MB | 3,594 MB against 1,929 MB |
+| Largest heap after a collection, 12 GB heap | 3,691 MB against 1,802 MB | 3,629 MB against 1,720 MB |
+| Total GC pause | 1,597 ms against 1,023 ms, 574 ms less [372, 775] (-35%) | 1,167 ms against 959 ms, 207 ms less [181, 234] (-18%) |
+| Total GC pause, 12 GB heap | 648 ms against 480 ms, 168 ms less [14, 322] (-26%) | 539 ms against 440 ms, 98 ms less [18, 179] (-18%) |
+| World thread allocation per tick | 333 KB against 389 KB, +17.1% [+15.6, +18.5] | 322 KB against 375 KB, +16.4% [+14.8, +18.0] |
+| Process allocation during the flight | 46.3 GB against 53.2 GB, +15.0% [+14.3, +15.8] | 42.2 GB against 48.8 GB, +15.7% [+15.6, +15.8] |
+| Disk written, flight start to server exit | 2.18 GB against 3.43 GB, 1.25 GB more [1.21, 1.29] | 2.20 GB against 3.43 GB, 1.23 GB more [1.19, 1.28] |
 
-What is saved is Hytale's spin wait of about 3.4 ms before each tick. It applies to worlds with a player online and to ticks under half the tick step (16.67 ms at 30 TPS). In this scene ticks got longer, not shorter (see the table). Every run held the 30 TPS target with and without Refixes (29.94 to 30.04), so this test cannot show a TPS gain. With `TickWait` off, world thread CPU was 3.1 ms per tick higher than with defaults (+84% and +88%) and within 2.2% of Hytale alone. On this machine, turning `TickWait` off lowered world busy time by 0.30 ms [0.16, 0.44] and 0.26 ms [0.21, 0.31] per tick against defaults, at the cost of the whole CPU saving.
+Hytale alone filled the 4 GB heap on 0.8.3 and reached 3.6 GB on 0.9.0-pre.2. Disk written counts bytes, not world size. Most of the world thread CPU saving is the wait before each tick, where Hytale spins and Refixes sleeps (`TickWait`).
 
-**Saving.** These tests ran on RocksDB worlds only, with one player and a 4 GB heap. A 90-second flight at view radius 12 compared `ChunkSaveConcurrency` off with defaults. The two versions ran on different hosts and are not compared.
+In 20-minute flights of the same kind (2 runs per version and arm, 4 GB heap), Hytale alone ran out of memory in all 4 runs, after 11.8 to 13.5 minutes, with up to 47,353 unsaved sections. With Refixes, heap after GC from minute 2 stayed between 1.1 and 1.7 GiB and at most 1,526 sections waited to be saved.
+
+**NPC test scene.** 250 idle sheep 7 chunks from one simulated player and outside entity tracking, flat world on `Hytale` storage (the `ChunkStorage` type of stock instance worlds), chunk saving on, 30 TPS, 4 GB heap, 8 CPU cores, 20-second window, one machine. Each version had 6 pairs of runs. The versions ran one after the other.
+
+| Change with Refixes | Hytale 0.8.3 | Hytale 0.9.0-pre.2 |
+| --- | --- | --- |
+| World thread CPU per tick | 6.67 ms against 3.86 ms, 2.81 ms less [2.67, 2.94] (-42%) | 6.91 ms against 3.59 ms, 3.32 ms less [3.16, 3.49] (-48%) |
+| World busy time per tick | +0.52 ms [0.39, 0.65] (+16%) | -0.01 ms [-0.16, +0.14], no change resolved |
+| Process CPU | 0.136 cores less [0.125, 0.146] (-46%) | 0.166 cores less [0.153, 0.179] (-51%) |
+
+What is saved is Hytale's spin wait before each tick. It applies to worlds with a player online and to ticks under half the tick step (16.67 ms at 30 TPS). On 0.8.3 ticks got longer, not shorter. On 0.9.0-pre.2 no change in tick length was resolved. Every run held the 30 TPS target with and without Refixes (29.89 to 30.04), so this test cannot show a TPS gain.
+
+**Saving.** These tests are from Refixes 0.10.4 on Hytale 0.8.2 and 0.9.0-pre.1.1. They ran on RocksDB worlds only, with one player and a 4 GB heap. A 90-second flight at view radius 12 compared `ChunkSaveConcurrency` off with defaults. The two versions ran on different hosts and are not compared.
 
 | Change with the switch off | Hytale 0.8.2 (4 pairs) | Hytale 0.9.0-pre.1.1 (8 pairs) |
 | --- | --- | --- |
@@ -158,7 +182,7 @@ What is saved is Hytale's spin wait of about 3.4 ms before each tick. It applies
 | Process CPU | -3.9% [-4.9, -2.9] | -5.6% [-7.2, -4.0] |
 | World thread allocation | -10.0% [-11.0, -9.0] | -10.8% [-11.6, -10.0] |
 
-In 20-minute flights on Hytale 0.8.2 and 0.9.0-pre.1.1 (fixed 4 GB heap, 8 CPUs, 13 blocks per second through new terrain, view radius 12), memory after GC stayed between 1.1 and 1.8 GiB with `ChunkSaveConcurrency` and at most 1,742 sections waited to be saved. With the switch off, unsaved sections reached about 45,000 and the server ran out of memory after 11.4 to 12.5 minutes in all 6 runs. Hytale alone also ran out of memory in all 4 runs.
+In 20-minute flights on those versions with the switch off, unsaved sections reached about 45,000 and the server ran out of memory after 11.4 to 12.5 minutes in all 6 runs.
 
 ## Features
 
@@ -238,7 +262,7 @@ These switches turn nothing on by themselves. They support the `config.json` fea
 | `HytaleServer` | `true` | Warns when the runtime Refixes plugin is not enabled. |
 | `PatchCounters` | `false` | Counts patch activity since server start for `/patchcounters`. |
 
-`/patchcounters` requires `hytale.command.refixes.patchcounters`. It shows, for each counted switch since server start, whether it is on, how often its code ran and how often it changed the result. Counts do not measure time saved. Counters cover `SpawnManagerRecalc`, `RepulsionTicker`, `RepulsionNeighbors`, `DefaultMovementResistance`, `FlockSensorGate`, `GeneratorAllocations`, `CodecMetadata`, `AssetPartSnapshotSharing`, `EffectRefreshSync`, `EntityUpdateReuse`, `WorldMapExistingTerrain`, `CubicVerticalRadius`, `TickWait`, `PathfindingLimits` and `ChunkSaveQueueOrder`.
+`/patchcounters` requires `hytale.command.refixes.patchcounters`. It shows, for each counted switch since server start, whether it is on, how often its code ran and how often it changed the result. Counts do not measure time saved. Counters cover `SpawnManagerRecalc`, `RepulsionTicker`, `RepulsionNeighbors`, `DefaultMovementResistance`, `FlockSensorGate`, `GeneratorAllocations`, `GeneratorBufferCapacity`, `CodecMetadata`, `AssetPartSnapshotSharing`, `EffectRefreshSync`, `EntityUpdateReuse`, `WorldMapExistingTerrain`, `CubicVerticalRadius`, `TickWait`, `PathfindingLimits` and `ChunkSaveQueueOrder`.
 
 ## Experimental
 

@@ -16,6 +16,9 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 | `Adaptive*` | `Mixins.Tuning.AdaptiveChunkStreaming` |
 | `VanillaKeepSpawnLoaded` | `Mixins.Features.OriginRetention` |
 | `CubicVerticalRadius` | `Mixins.Tuning.CubicVerticalRadius` |
+| `GeneratorBufferRadius`, `GeneratorBufferMaxMiB`, `GeneratorBufferBiomePercent` | `Mixins.Optimizations.GeneratorBufferCapacity` |
+| `WorldMapLookaheadChunks` | `Mixins.Tuning.WorldMapLookahead` |
+| `TickWaitRecoveryTicks` | `Mixins.Tuning.TickWait` |
 | Per-search limits | `Mixins.Tuning.PathfindingLimits` |
 | Per-tick limits | `Mixins.Experimental.PathfindingBudget` |
 | `ShutdownSaveTimeoutSeconds` | `Mixins.Recovery.ShutdownSaveTimeout` |
@@ -37,6 +40,11 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 | `VanillaKeepSpawnLoaded` | `true` | Keeps column X 0, Z 0 and sections 0 to 9 loaded. |
 | `UnloadDistanceOffset` | `4` | Extra chunks beyond view radius for pending generation, not unloading. |
 | `CubicVerticalRadius` | `4` | Sections kept above and below the player in worlds that load single sections. A small part of the next layer is loaded ahead of movement. `0` or at least the view radius keeps the full sphere. |
+| `GeneratorBufferRadius` | `16` | Radius in chunks, from 1 to 32, of biome data that `GeneratorBufferCapacity` aims to keep. At the default, `GeneratorBufferMaxMiB` limits the cache first. |
+| `GeneratorBufferMaxMiB` | `16` | Estimated extra heap budget in MiB per generator cache. Refixes limits the number of containers, not the JVM's memory use. `0` removes the budget limit. With no limit, three V2 worlds together used about 125 MiB more heap on Hytale 0.8.3 and 220 MiB more on 0.9.0-pre.2. |
+| `GeneratorBufferBiomePercent` | `32` | Share of `GeneratorBufferMaxMiB`, from 0 to 100, that goes to the Biome buffer. The rest goes to the BiomeDistance buffer. Any other value gives both buffers the same number of extra containers. |
+| `WorldMapLookaheadChunks` | `0` | Largest radius in chunks of the map tiles that the world map of an unbounded world requests. Tiles at the edge still read the neighboring chunk columns. `0` keeps Hytale's radius. Only a value smaller than Hytale's radius changes anything. |
+| `TickWaitRecoveryTicks` | `0` | Number of light ticks, from 0 to 8, after a tick that took at least half the tick interval during which `TickWait` keeps Hytale's spin instead of sleeping. Larger values count as 8. |
 | `PathfindingMaxPathLength` | `200` | Nodes per NPC path. |
 | `PathfindingOpenNodesLimit` | `200` | Open nodes per search. |
 | `PathfindingTotalNodesLimit` | `900` | Discovered nodes per search. |
