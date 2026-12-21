@@ -216,5 +216,9 @@ public final class EarlyOptions {
         public T get() {
             return supplier != null ? supplier.get() : defaultValue;
         }
+
+        public T defaultValue() {
+            return defaultValue;
+        }
     }
 }

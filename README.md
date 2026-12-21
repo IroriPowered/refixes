@@ -2,7 +2,7 @@
 
 Refixes is a Hytale server mod with bug fixes and optional optimizations. It continues the patches of Hyfixes and Hyzen Kernel.
 
-Refixes 0.10.6 is built for Hytale 0.8.3 and 0.9.0-pre.2. [Compatibility](https://wiki.hytalemodding.dev/mod/refixes/installing-refixes#compatibility) says which patches run on other versions.
+Refixes 0.10.7 is built for Hytale 0.8.3 and 0.9.0-pre.2. [Compatibility](https://wiki.hytalemodding.dev/mod/refixes/installing-refixes#compatibility) says which patches run on other versions.
 
 Early patches need [Hyinit](https://github.com/IroriPowered/hyinit/releases/tag/0.6.0) 0.6.0 or newer. [Without Hyinit](https://wiki.hytalemodding.dev/mod/refixes/installing-refixes#without-hyinit), a JAR in `mods` runs only the runtime features that need no early patches.
 
