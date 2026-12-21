@@ -155,7 +155,7 @@ The tables below compare the Refixes 0.10.7 release JAR at its defaults with the
 - In 20-minute flights, Hytale alone ran out of memory in all 4 runs. Refixes finished every run with the heap under 2 GB.
 - Every scenario held 30 TPS with and without Refixes (means of 29.91 to 30.22), so these tests cannot show a TPS gain.
 
-An earlier per-switch test of Refixes 0.10.4 (250 NPCs, Hytale 0.8.2 and 0.9.0-pre.1.1) found no default switch other than `TickWait` with a resolved tick time cost among those it timed one by one. Turning `TickWait` off lowered world busy time by 6.8% [3.7, 9.9] on 0.9.0-pre.1.1 but raised world thread CPU by 81.0% [76.7, 85.4].
+An earlier 0.10.4 test timed some default switches one by one with 250 NPCs on Hytale 0.8.2 and 0.9.0-pre.1.1. Among them, only `TickWait` had a resolved tick time cost. In that earlier 0.10.4 test, turning `TickWait` off lowered world busy time by 6.8% [3.7, 9.9] on 0.9.0-pre.1.1 but raised world thread CPU by 81.0% [76.7, 85.4].
 
 **Flight over new terrain.** One player flew 5 minutes at 13 blocks per second across terrain that had not been generated.
 
@@ -230,20 +230,20 @@ An earlier per-switch test of Refixes 0.10.4 (250 NPCs, Hytale 0.8.2 and 0.9.0-p
 | Heap after GC, end of window | 0.8.3 | 776 MB | 774 MB | -0.1% [-3.2, +3.0], not resolved |
 | Heap after GC, end of window | 0.9.0-pre.2 | 736 MB | 746 MB | +1.4% [+0.5, +2.4] |
 
-**250 NPCs.** 250 idle sheep inside the entity tracking range of one player, flat world created at boot, chunk saving on, 20-second window. The NPC averages include a fifth run per arm. The changes use the 4 pairs.
+**250 NPCs.** 250 idle sheep inside the entity tracking range of one player, flat world created at boot, chunk saving on, 20-second window.
 
 | Measurement | Hytale | Hytale alone | Refixes defaults | Change with Refixes |
 | --- | --- | --- | --- | --- |
-| MSPT mean | 0.8.3 | 3.31 ms | 3.78 ms | +12.8% [+6.5, +19.1] |
-| MSPT mean | 0.9.0-pre.2 | 3.25 ms | 3.40 ms | +4.9% [+0.2, +9.5] |
-| World thread CPU per tick | 0.8.3 | 6.68 ms | 3.80 ms | -43.7% [-46.9, -40.6] |
-| World thread CPU per tick | 0.9.0-pre.2 | 6.62 ms | 3.46 ms | -48.1% [-49.6, -46.6] |
-| Process CPU | 0.8.3 | 0.307 cores | 0.166 cores | -46.2% [-47.7, -44.7] |
-| Process CPU | 0.9.0-pre.2 | 0.321 cores | 0.158 cores | -51.7% [-55.0, -48.4] |
-| Heap after GC, end of window | 0.8.3 | 459 MB | 323 MB | -29.4% [-29.6, -29.2] |
-| Heap after GC, end of window | 0.9.0-pre.2 | 361 MB | 426 MB | -1.3% [-2.7, +0.1], not resolved |
+| MSPT mean | 0.8.3 | 3.32 ms | 3.74 ms | +12.8% [+6.5, +19.1] |
+| MSPT mean | 0.9.0-pre.2 | 3.20 ms | 3.35 ms | +4.9% [+0.2, +9.5] |
+| World thread CPU per tick | 0.8.3 | 6.67 ms | 3.75 ms | -43.7% [-46.9, -40.6] |
+| World thread CPU per tick | 0.9.0-pre.2 | 6.58 ms | 3.41 ms | -48.1% [-49.6, -46.6] |
+| Process CPU | 0.8.3 | 0.306 cores | 0.165 cores | -46.2% [-47.7, -44.7] |
+| Process CPU | 0.9.0-pre.2 | 0.323 cores | 0.156 cores | -51.7% [-55.0, -48.4] |
+| Heap after GC, end of window | 0.8.3 | 458 MB | 323 MB | -29.4% [-29.6, -29.2] |
+| Heap after GC, end of window | 0.9.0-pre.2 | 432 MB | 426 MB | -1.3% [-2.7, +0.1], not resolved |
 
-**Tuned opt-ins.** A third arm added `SectionSerializationScratch`, `GeneratorBufferCapacity` and `WorldMapLookahead` with `WorldMapLookaheadChunks` at `18`, `GeneratorBufferMaxMiB` at `16` and `GeneratorBufferBiomePercent` at `32`. Compared with defaults, the clear difference was on new terrain. There it generated 23.3% fewer columns on 0.8.3 (6,244 against 4,787) and 23.7% fewer on 0.9.0-pre.2 (6,237 against 4,758). MSPT was 1.1% [0.0, 2.2] lower on 0.8.3 (5.33 against 5.27 ms) and 3.5% [-0.8, 7.8] lower on 0.9.0-pre.2 (5.04 against 4.86 ms, not resolved). Process CPU was 13.3% and 15.1% lower. On loaded worlds most changes against defaults were not resolved. The resolved ones were small, such as 4.8% lower MSPT with 10 players on 0.8.3 (3.22 against 3.07 ms). One exception is 0.8.3 with 250 NPCs, where the tuned arm used 15.3% more process CPU (0.166 against 0.191 cores) and ended the window with 131 MB more heap after GC (323 against 454 MB). MSPT there did not change measurably.
+**Tuned opt-ins.** A third arm added `SectionSerializationScratch`, `GeneratorBufferCapacity` and `WorldMapLookahead` with `WorldMapLookaheadChunks` at `18`, `GeneratorBufferMaxMiB` at `16` and `GeneratorBufferBiomePercent` at `32`. Compared with defaults, the clear difference was on new terrain. There it generated 23.3% fewer columns on 0.8.3 (6,244 against 4,787) and 23.7% fewer on 0.9.0-pre.2 (6,237 against 4,758). MSPT was 1.1% [0.0, 2.2] lower on 0.8.3 (5.33 against 5.27 ms) and 3.5% [-0.8, 7.8] lower on 0.9.0-pre.2 (5.04 against 4.86 ms, not resolved). Process CPU was 13.3% and 15.1% lower. On loaded worlds most changes against defaults were not resolved. The resolved ones were small, such as 4.8% lower MSPT with 10 players on 0.8.3 (3.22 against 3.07 ms). One exception is 0.8.3 with 250 NPCs, where the tuned arm used 15.3% [10.1, 20.5] more process CPU (0.165 against 0.190 cores) and ended the window with 131 MB [129, 133] more heap after GC (323 against 454 MB). MSPT there did not change measurably.
 
 ## Features
 
