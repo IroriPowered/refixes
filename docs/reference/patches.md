@@ -146,47 +146,104 @@ Adaptive streaming needs packet statistics on the Chunks channel. Some transport
 
 The four opt-in results above come from Refixes 0.10.6 development builds, not the release JAR. Each comparison paired runs on the same host and Hytale version. Brackets give 95% confidence intervals for the mean paired difference. A pair of runs counts as one observation, not each tick or section.
 
-The flight and NPC tables below compare Refixes 0.10.5 at its defaults with the same server started through Hyinit without Refixes. They do not measure the four opt-in changes. Each Hytale version was tested separately. World busy time is the time the world thread spends working inside a tick.
+The tables below compare the Refixes 0.10.7 release JAR at its defaults with the same server started through Hyinit without Refixes. Hytale 0.8.3 and 0.9.0-pre.2 ran on one AMD Ryzen 9 9950X host, each server on its own 8 CPU cores with a 4 GB heap. Players are synthetic clients inside the server process, not real game clients. Worlds use seed 20261115, the default generator, RocksDB storage and view radius 12. Each scenario had 4 pairs of runs per Hytale version, one run of each arm per pair. The two Hytale versions ran at the same time on separate cores and are not compared with each other. MSPT is the mean time the world thread spends working inside a tick. A change marked not resolved has a confidence interval that includes zero.
 
-**Flight.** One simulated player flew 5 minutes at 13 blocks per second across new terrain at view radius 12, in a fresh world with the default generator on RocksDB storage (what the main world of a new server uses), on one machine with 8 CPU cores per server and a 4 GB heap unless a row says 12 GB. Each version had 5 pairs of runs with 4 GB and 3 pairs with 12 GB. Each cell gives Hytale alone first, then Refixes. Lower, higher and less describe Refixes.
+**Summary.**
+- With players online, world thread CPU per tick is 29.5 to 54.3% lower in every scenario. Most of this saving comes from `TickWait`, which sleeps through Hytale's spin wait between ticks.
+- Ticks themselves get slightly longer on worlds that are already loaded. Where the change is resolved, MSPT is 4.9 to 28.7% higher, which is 0.15 to 0.55 ms. The crowds on 0.9.0-pre.2 show up to 18.9% or 0.82 ms more, but those changes are not resolved.
+- The real gains are memory and new terrain. In a 5-minute flight over new terrain, MSPT is 11.6% lower on 0.8.3 and 5.7% lower on 0.9.0-pre.2, and the largest heap after GC is about half.
+- In 20-minute flights, Hytale alone ran out of memory in all 4 runs. Refixes finished every run with the heap under 2 GB.
+- Every scenario held 30 TPS with and without Refixes (means of 29.91 to 30.22), so these tests cannot show a TPS gain.
 
-| Measurement | Hytale 0.8.3 | Hytale 0.9.0-pre.2 |
-| --- | --- | --- |
-| World thread CPU per tick | 9.04 ms against 5.13 ms, 3.91 ms less [3.77, 4.04] (-43%) | 8.88 ms against 5.17 ms, 3.71 ms less [3.58, 3.84] (-42%) |
-| World busy time per tick | 5.84 ms against 5.24 ms, 0.60 ms less [0.45, 0.75] (-10%) | 5.67 ms against 5.26 ms, 0.40 ms less [0.28, 0.53] (-7%) |
-| Process CPU | 1.201 against 1.104 cores, 0.097 less [0.084, 0.111] (-8%) | 1.199 against 1.123 cores, 0.075 less [0.064, 0.087] (-6%) |
-| Largest heap after a collection | 4,015 MB against 1,974 MB | 3,594 MB against 1,929 MB |
-| Largest heap after a collection, 12 GB heap | 3,691 MB against 1,802 MB | 3,629 MB against 1,720 MB |
-| Total GC pause | 1,597 ms against 1,023 ms, 574 ms less [372, 775] (-35%) | 1,167 ms against 959 ms, 207 ms less [181, 234] (-18%) |
-| Total GC pause, 12 GB heap | 648 ms against 480 ms, 168 ms less [14, 322] (-26%) | 539 ms against 440 ms, 98 ms less [18, 179] (-18%) |
-| World thread allocation per tick | 333 KB against 389 KB, +17.1% [+15.6, +18.5] | 322 KB against 375 KB, +16.4% [+14.8, +18.0] |
-| Process allocation during the flight | 46.3 GB against 53.2 GB, +15.0% [+14.3, +15.8] | 42.2 GB against 48.8 GB, +15.7% [+15.6, +15.8] |
-| Disk written, flight start to server exit | 2.18 GB against 3.43 GB, 1.25 GB more [1.21, 1.29] | 2.20 GB against 3.43 GB, 1.23 GB more [1.19, 1.28] |
+An earlier per-switch test of Refixes 0.10.4 (250 NPCs, Hytale 0.8.2 and 0.9.0-pre.1.1) found no default switch other than `TickWait` with a resolved tick time cost among those it timed one by one. Turning `TickWait` off lowered world busy time by 6.8% [3.7, 9.9] on 0.9.0-pre.1.1 but raised world thread CPU by 81.0% [76.7, 85.4].
 
-Hytale alone filled the 4 GB heap on 0.8.3 and reached 3.6 GB on 0.9.0-pre.2. Disk written counts bytes, not world size. Most of the world thread CPU saving is the wait before each tick, where Hytale spins and Refixes sleeps (`TickWait`).
+**Flight over new terrain.** One player flew 5 minutes at 13 blocks per second across terrain that had not been generated.
 
-In 20-minute flights of the same kind (2 runs per version and arm, 4 GB heap), Hytale alone ran out of memory in all 4 runs, after 11.8 to 13.5 minutes, with up to 47,353 unsaved sections. With Refixes, heap after GC from minute 2 stayed between 1.1 and 1.7 GiB and at most 1,526 sections waited to be saved.
+| Measurement | Hytale | Hytale alone | Refixes defaults | Change with Refixes |
+| --- | --- | --- | --- | --- |
+| MSPT mean | 0.8.3 | 6.03 ms | 5.33 ms | -11.6% [-12.9, -10.4] |
+| MSPT mean | 0.9.0-pre.2 | 5.34 ms | 5.04 ms | -5.7% [-8.2, -3.2] |
+| World thread CPU per tick | 0.8.3 | 9.20 ms | 5.23 ms | -43.2% [-44.0, -42.4] |
+| World thread CPU per tick | 0.9.0-pre.2 | 8.58 ms | 4.95 ms | -42.3% [-43.9, -40.7] |
+| Process CPU | 0.8.3 | 1.247 cores | 1.151 cores | -7.7% [-9.5, -5.9] |
+| Process CPU | 0.9.0-pre.2 | 1.132 cores | 1.069 cores | -5.6% [-6.9, -4.3] |
+| Largest heap after GC | 0.8.3 | 4,095 MB | 1,858 MB | -54.6% [-57.7, -51.5] |
+| Largest heap after GC | 0.9.0-pre.2 | 3,548 MB | 1,922 MB | -45.7% [-50.5, -40.9] |
+| GC pause, flight start to settle end | 0.8.3 | 1,752 ms | 1,006 ms | -42.6% [-44.1, -41.1] |
+| GC pause, flight start to settle end | 0.9.0-pre.2 | 1,139 ms | 918 ms | -19.2% [-25.6, -12.8] |
+| Generated columns | 0.8.3 | 6,248 | 6,244 | -0.1% [-1.4, +1.3], not resolved |
+| Generated columns | 0.9.0-pre.2 | 6,235 | 6,237 | +0.0% [-0.2, +0.3], not resolved |
 
-**NPC test scene.** 250 idle sheep 7 chunks from one simulated player and outside entity tracking, flat world on `Hytale` storage (the `ChunkStorage` type of stock instance worlds), chunk saving on, 30 TPS, 4 GB heap, 8 CPU cores, 20-second window, one machine. Each version had 6 pairs of runs. The versions ran one after the other.
+**20-minute flight.** The same flight for 20 minutes, 2 runs per version and arm. The Refixes runs held the heap after GC between 1.01 and 1.72 GiB from minute 2 onward. The 4 runs with the tuned opt-ins below also finished, with the largest heap after GC between 1,777 and 1,995 MB and no full GC.
 
-| Change with Refixes | Hytale 0.8.3 | Hytale 0.9.0-pre.2 |
-| --- | --- | --- |
-| World thread CPU per tick | 6.67 ms against 3.86 ms, 2.81 ms less [2.67, 2.94] (-42%) | 6.91 ms against 3.59 ms, 3.32 ms less [3.16, 3.49] (-48%) |
-| World busy time per tick | +0.52 ms [0.39, 0.65] (+16%) | -0.01 ms [-0.16, +0.14], no change resolved |
-| Process CPU | 0.136 cores less [0.125, 0.146] (-46%) | 0.166 cores less [0.153, 0.179] (-51%) |
+| Measurement | Hytale | Hytale alone | Refixes defaults |
+| --- | --- | --- | --- |
+| Ran out of memory | 0.8.3 | 2 of 2 runs, after 11.4 and 11.7 min | 0 of 2 runs |
+| Ran out of memory | 0.9.0-pre.2 | 2 of 2 runs, after 13.0 and 13.1 min | 0 of 2 runs |
+| Largest heap after GC | 0.8.3 | 4,096 and 4,095 MB | 1,794 and 1,853 MB |
+| Largest heap after GC | 0.9.0-pre.2 | 4,096 and 4,095 MB | 1,960 and 1,949 MB |
+| Most unsaved sections | 0.8.3 | 45,190 and 45,070 | 802 and 722 |
+| Most unsaved sections | 0.9.0-pre.2 | 46,740 and 46,425 | 719 and 760 |
+| Full GC count | 0.8.3 | 244 and 270 | 0 and 0 |
+| Full GC count | 0.9.0-pre.2 | 341 and 362 | 0 and 0 |
 
-What is saved is Hytale's spin wait before each tick. It applies to worlds with a player online and to ticks under half the tick step (16.67 ms at 30 TPS). On 0.8.3 ticks got longer, not shorter. On 0.9.0-pre.2 no change in tick length was resolved. Every run held the 30 TPS target with and without Refixes (29.89 to 30.04), so this test cannot show a TPS gain.
+**Flight over a pregenerated world.** The same 5-minute route over a copy of a world where the terrain already exists.
 
-**Saving.** These tests are from Refixes 0.10.4 on Hytale 0.8.2 and 0.9.0-pre.1.1. They ran on RocksDB worlds only, with one player and a 4 GB heap. A 90-second flight at view radius 12 compared `ChunkSaveConcurrency` off with defaults. The two versions ran on different hosts and are not compared.
+| Measurement | Hytale | Hytale alone | Refixes defaults | Change with Refixes |
+| --- | --- | --- | --- | --- |
+| MSPT mean | 0.8.3 | 3.77 ms | 4.04 ms | +7.0% [+4.4, +9.7] |
+| MSPT mean | 0.9.0-pre.2 | 3.61 ms | 3.88 ms | +7.5% [+5.9, +9.0] |
+| World thread CPU per tick | 0.8.3 | 7.13 ms | 4.04 ms | -43.3% [-44.1, -42.5] |
+| World thread CPU per tick | 0.9.0-pre.2 | 6.99 ms | 3.89 ms | -44.3% [-45.2, -43.4] |
+| Process CPU | 0.8.3 | 0.407 cores | 0.278 cores | -31.7% [-33.2, -30.2] |
+| Process CPU | 0.9.0-pre.2 | 0.386 cores | 0.257 cores | -33.4% [-34.7, -32.1] |
+| Largest heap after GC | 0.8.3 | 2,178 MB | 2,273 MB | +4.4% [-2.9, +11.8], not resolved |
+| Largest heap after GC | 0.9.0-pre.2 | 2,426 MB | 2,448 MB | +1.0% [-9.6, +11.7], not resolved |
 
-| Change with the switch off | Hytale 0.8.2 (4 pairs) | Hytale 0.9.0-pre.1.1 (8 pairs) |
-| --- | --- | --- |
-| World thread CPU | +7.8% [+5.9, +9.7] | +7.4% [+4.4, +10.3] |
-| World busy time per tick | +7.5% [+5.6, +9.3] | +7.3% [+4.4, +10.1] |
-| Process CPU | -3.9% [-4.9, -2.9] | -5.6% [-7.2, -4.0] |
-| World thread allocation | -10.0% [-11.0, -9.0] | -10.8% [-11.6, -10.0] |
+**Crowd.** 10 or 100 players each walk their own loop at 1 block per second on pregenerated terrain. Runs with 25 and 50 players are not shown. Their world thread CPU change lies between these two, and none of their MSPT changes is resolved.
 
-In 20-minute flights on those versions with the switch off, unsaved sections reached about 45,000 and the server ran out of memory after 11.4 to 12.5 minutes in all 6 runs.
+| Measurement | Hytale | Hytale alone | Refixes defaults | Change with Refixes |
+| --- | --- | --- | --- | --- |
+| MSPT mean, 10 players | 0.8.3 | 2.88 ms | 3.22 ms | +12.3% [-1.4, +25.9], not resolved |
+| MSPT mean, 10 players | 0.9.0-pre.2 | 2.81 ms | 3.25 ms | +16.0% [+1.2, +30.9] |
+| World thread CPU per tick, 10 players | 0.8.3 | 6.31 ms | 3.27 ms | -48.2% [-50.8, -45.5] |
+| World thread CPU per tick, 10 players | 0.9.0-pre.2 | 6.22 ms | 3.30 ms | -46.8% [-51.8, -41.9] |
+| Process CPU, 10 players | 0.8.3 | 0.259 cores | 0.131 cores | -49.5% [-50.8, -48.2] |
+| Process CPU, 10 players | 0.9.0-pre.2 | 0.256 cores | 0.128 cores | -50.0% [-55.0, -45.1] |
+| MSPT mean, 100 players | 0.8.3 | 5.96 ms | 6.36 ms | +7.0% [-3.0, +17.0], not resolved |
+| MSPT mean, 100 players | 0.9.0-pre.2 | 5.29 ms | 6.11 ms | +15.6% [-4.5, +35.6], not resolved |
+| World thread CPU per tick, 100 players | 0.8.3 | 9.37 ms | 6.39 ms | -31.7% [-36.4, -27.1] |
+| World thread CPU per tick, 100 players | 0.9.0-pre.2 | 8.71 ms | 6.14 ms | -29.5% [-41.1, -17.8] |
+| Process CPU, 100 players | 0.8.3 | 0.400 cores | 0.279 cores | -30.4% [-34.7, -26.0] |
+| Process CPU, 100 players | 0.9.0-pre.2 | 0.376 cores | 0.265 cores | -29.5% [-38.1, -20.8] |
+
+**Idle with one player.** One player stands on loaded, settled terrain for 300 seconds.
+
+| Measurement | Hytale | Hytale alone | Refixes defaults | Change with Refixes |
+| --- | --- | --- | --- | --- |
+| MSPT mean | 0.8.3 | 1.97 ms | 2.44 ms | +23.7% [+10.2, +37.2] |
+| MSPT mean | 0.9.0-pre.2 | 1.93 ms | 2.47 ms | +28.7% [+3.7, +53.6] |
+| World thread CPU per tick | 0.8.3 | 5.45 ms | 2.49 ms | -54.3% [-57.8, -50.7] |
+| World thread CPU per tick | 0.9.0-pre.2 | 5.44 ms | 2.53 ms | -53.5% [-61.5, -45.6] |
+| Process CPU | 0.8.3 | 0.229 cores | 0.105 cores | -54.3% [-56.6, -51.9] |
+| Process CPU | 0.9.0-pre.2 | 0.218 cores | 0.091 cores | -58.4% [-64.2, -52.6] |
+| Heap after GC, end of window | 0.8.3 | 776 MB | 774 MB | -0.1% [-3.2, +3.0], not resolved |
+| Heap after GC, end of window | 0.9.0-pre.2 | 736 MB | 746 MB | +1.4% [+0.5, +2.4] |
+
+**250 NPCs.** 250 idle sheep inside the entity tracking range of one player, flat world created at boot, chunk saving on, 20-second window. The NPC averages include a fifth run per arm. The changes use the 4 pairs.
+
+| Measurement | Hytale | Hytale alone | Refixes defaults | Change with Refixes |
+| --- | --- | --- | --- | --- |
+| MSPT mean | 0.8.3 | 3.31 ms | 3.78 ms | +12.8% [+6.5, +19.1] |
+| MSPT mean | 0.9.0-pre.2 | 3.25 ms | 3.40 ms | +4.9% [+0.2, +9.5] |
+| World thread CPU per tick | 0.8.3 | 6.68 ms | 3.80 ms | -43.7% [-46.9, -40.6] |
+| World thread CPU per tick | 0.9.0-pre.2 | 6.62 ms | 3.46 ms | -48.1% [-49.6, -46.6] |
+| Process CPU | 0.8.3 | 0.307 cores | 0.166 cores | -46.2% [-47.7, -44.7] |
+| Process CPU | 0.9.0-pre.2 | 0.321 cores | 0.158 cores | -51.7% [-55.0, -48.4] |
+| Heap after GC, end of window | 0.8.3 | 459 MB | 323 MB | -29.4% [-29.6, -29.2] |
+| Heap after GC, end of window | 0.9.0-pre.2 | 361 MB | 426 MB | -1.3% [-2.7, +0.1], not resolved |
+
+**Tuned opt-ins.** A third arm added `SectionSerializationScratch`, `GeneratorBufferCapacity` and `WorldMapLookahead` with `WorldMapLookaheadChunks` at `18`, `GeneratorBufferMaxMiB` at `16` and `GeneratorBufferBiomePercent` at `32`. Compared with defaults, the clear difference was on new terrain. There it generated 23.3% fewer columns on 0.8.3 (6,244 against 4,787) and 23.7% fewer on 0.9.0-pre.2 (6,237 against 4,758). MSPT was 1.1% [0.0, 2.2] lower on 0.8.3 (5.33 against 5.27 ms) and 3.5% [-0.8, 7.8] lower on 0.9.0-pre.2 (5.04 against 4.86 ms, not resolved). Process CPU was 13.3% and 15.1% lower. On loaded worlds most changes against defaults were not resolved. The resolved ones were small, such as 4.8% lower MSPT with 10 players on 0.8.3 (3.22 against 3.07 ms). One exception is 0.8.3 with 250 NPCs, where the tuned arm used 15.3% more process CPU (0.166 against 0.191 cores) and ended the window with 131 MB more heap after GC (323 against 454 MB). MSPT there did not change measurably.
 
 ## Features
 
