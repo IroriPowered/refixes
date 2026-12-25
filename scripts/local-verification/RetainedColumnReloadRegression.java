@@ -109,7 +109,10 @@ public final class RetainedColumnReloadRegression {
         } finally {
             Universe.get().removeWorld(WORLD);
         }
-        if (v08) writableRetry();
+        if (v08) {
+            writableRetry();
+            savingTurnedOn();
+        }
         System.out.println("[LocalVerify] Retained column reload regression PASS");
         return "generated terrain kept across section unload and reload";
     }
@@ -257,6 +260,84 @@ public final class RetainedColumnReloadRegression {
             Universe.get().removeWorld(name);
         }
         System.out.println("[LocalVerify] Writable stash failure, retry and saved reload PASS");
+    }
+
+    private static void savingTurnedOn() throws Exception {
+        String name = WORLD + "-saving-turned-on";
+        WorldConfig config = new WorldConfig();
+        config.setCanSaveChunks(false);
+        config.setSeed(12345L);
+        config.setSpawningNPC(false);
+        config.setIsSpawnMarkersEnabled(false);
+        World world = Universe.get().makeWorld(name, Universe.get().validateWorldPath(name), config)
+                .get(WAIT_SECONDS, TimeUnit.SECONDS);
+        try {
+            ChunkStore chunks = world.getChunkStore();
+            var column = chunks.getChunkReferenceAsync(ChunkUtil.indexChunk(X, Z), GetChunkFlags.NONE)
+                    .get(WAIT_SECONDS, TimeUnit.SECONDS);
+            setup(chunks.getLoader() instanceof RocksDbChunkStorageProvider.Loader, "expected cubic RocksDB storage");
+            var loader = (RocksDbChunkStorageProvider.Loader) chunks.getLoader();
+            InstallProbe probe = onThread(world, () -> findGeneratedSection(chunks, column, X));
+            int y = probe.y;
+            var ref = chunks.getChunkSectionReferenceAsync(X, y, Z).get(WAIT_SECONDS, TimeUnit.SECONDS);
+            setup(loader.loadSectionHolder(X, y, Z).get(WAIT_SECONDS, TimeUnit.SECONDS) == null,
+                    "section was saved while saving was off");
+            onThread(world, () -> {
+                require(probe.original.getComponent(PendingSpawnSection.getComponentType()) != null,
+                        "loading with saving off consumed the pending spawn");
+                world.getWorldConfig().setCanSaveChunks(true);
+                var store = chunks.getStore();
+                store.getComponent(ref, ChunkSection.getComponentType()).addKeepLoaded();
+                probe.entityHolder(store.getComponent(ref, EntitySection.getComponentType()))
+                        .ensureComponent(Dirty.getComponentType());
+                setup(store.getComponent(ref, BlockSection.getComponentType())
+                                .set(probe.solid, BlockType.EMPTY_ID, RotationTuple.NONE_INDEX, FillerBlockUtil.NO_FILLER),
+                        "could not edit generated terrain");
+                probe.terrain[probe.solid] = BlockType.EMPTY_ID;
+                store.getComponent(ref, ChunkSection.getComponentType()).markNeedsSaving();
+                return null;
+            });
+            awaitSaved(world, chunks, ref);
+            var saved = loader.loadSectionHolder(X, y, Z).get(WAIT_SECONDS, TimeUnit.SECONDS);
+            require(saved != null, "the edit was not saved after saving was turned on");
+            probe.assertTerrain(saved.getComponent(BlockSection.getComponentType()), "save after saving was turned on");
+
+            onThread(world, () -> {
+                chunks.getStore().getComponent(ref, ChunkSection.getComponentType()).removeKeepLoaded();
+                chunks.removeSection(ref, RemoveReason.UNLOAD);
+                return null;
+            });
+            var reloaded = chunks.getChunkSectionReferenceAsync(X, y, Z).get(WAIT_SECONDS, TimeUnit.SECONDS);
+            boolean kept = onThread(world, () -> {
+                var section = chunks.getStore().getComponent(reloaded, ChunkSection.getComponentType());
+                section.addKeepLoaded();
+                section.markNeedsSaving();
+                return chunks.getStore().getComponent(reloaded, BlockSection.getComponentType()).get(probe.solid)
+                        == BlockType.EMPTY_ID;
+            });
+            awaitSaved(world, chunks, reloaded);
+            boolean stored = loader.loadSectionHolder(X, y, Z).get(WAIT_SECONDS, TimeUnit.SECONDS)
+                    .getComponent(BlockSection.getComponentType()).get(probe.solid) == BlockType.EMPTY_ID;
+            require(kept && stored, "generated terrain replaced an edit saved after saving was turned on: kept in memory "
+                    + kept + ", kept on disk " + stored);
+            probe.assertPayload(saved, Edit.TERRAIN, "save after saving was turned on");
+        } finally {
+            Universe.get().removeWorld(name);
+        }
+        System.out.println("[LocalVerify] Edit saved after saving was turned on PASS");
+    }
+
+    private static void awaitSaved(World world, ChunkStore chunks, Ref<ChunkStore> ref) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+        while (onThread(world, () -> {
+            var store = chunks.getStore();
+            return busy(store.getComponent(ref, ChunkSection.getComponentType()))
+                    || busy(store.getComponent(ref, EntitySection.getComponentType()))
+                    || busy(store.getComponent(ref, BlockComponentSection.getComponentType()));
+        })) {
+            require(System.nanoTime() < deadline, "section save did not finish");
+            Thread.sleep(50);
+        }
     }
 
     private static boolean busy(Savable part) {

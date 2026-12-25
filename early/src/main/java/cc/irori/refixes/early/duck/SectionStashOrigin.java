@@ -2,7 +2,7 @@ package cc.irori.refixes.early.duck;
 
 public interface SectionStashOrigin {
 
-    boolean refixes$hasWritableStash();
+    boolean refixes$hasStash();
 
-    void refixes$setWritableStash(boolean stashed);
+    void refixes$setStash(boolean stashed);
 }

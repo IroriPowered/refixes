@@ -261,6 +261,7 @@ public final class CompatibilityProbe {
             SectionMemoryRegression.run();
             EntityReuseRegression.run();
             FlockGateRegression.run();
+            if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinServerAuthManager")) ServerAuthRefreshRegression.run();
             if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinEffectRefreshSync")) EffectRefreshRegression.run();
             if (cc.irori.refixes.early.EarlyOptions.isMixinEnabled("MixinImageBuilderExistingTerrain")) WorldMapRetryRegression.run();
             JsonObject result = new JsonObject();

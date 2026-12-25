@@ -32,7 +32,7 @@ Refixes does not read `Refixes.json` or the `Early` settings. The log shows what
 
 ## Compatibility
 
-Refixes 0.10.7 is built for Hytale 0.8.3 and 0.9.0-pre.2. At startup it compares a server older than 0.9 with 0.8.3, and 0.9 or newer with 0.9.0-pre.2. [Other server versions](#other-server-versions) changes what runs on a version it was not built for.
+Refixes 0.10.8 is built for Hytale 0.8.3 and 0.9.0-pre.2. At startup it compares a server older than 0.9 with 0.8.3, and 0.9 or newer with 0.9.0-pre.2. [Other server versions](#other-server-versions) changes what runs on a version it was not built for.
 
 | Hytale version | Early patches by default |
 | --- | --- |

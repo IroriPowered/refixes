@@ -25,7 +25,7 @@ PROBE_SOURCES = (
     "SectionMemoryRegression", "EntityReuseRegression", "FlockGateRegression", "EffectRefreshRegression",
     "WorldMapRetryRegression", "GeneratorBufferCapacityRegression",
     "ReadOnlyUnloadRegression", "RetainedColumnReloadRegression", "ConfigGetRaceRegression",
-    "MixinConfigGetRace", "MixinRetainedSectionFailure",
+    "MixinConfigGetRace", "MixinRetainedSectionFailure", "ServerAuthRefreshRegression",
 )
 SERVICE_TESTS = ("ChunkLoaderRegression", "CoalescingPersistenceRegression")
 SERVICE_SOURCES = ("main/java/cc/irori/refixes/service/ChunkLoaderService",

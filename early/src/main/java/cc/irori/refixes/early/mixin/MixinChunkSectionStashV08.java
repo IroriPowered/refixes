@@ -11,15 +11,15 @@ import org.spongepowered.asm.mixin.Unique;
 public abstract class MixinChunkSectionStashV08 implements SectionStashOrigin {
 
     @Unique
-    private boolean refixes$writableStash;
+    private boolean refixes$stashed;
 
     @Override
-    public boolean refixes$hasWritableStash() {
-        return refixes$writableStash;
+    public boolean refixes$hasStash() {
+        return refixes$stashed;
     }
 
     @Override
-    public void refixes$setWritableStash(boolean stashed) {
-        refixes$writableStash = stashed;
+    public void refixes$setStash(boolean stashed) {
+        refixes$stashed = stashed;
     }
 }

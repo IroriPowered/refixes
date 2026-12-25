@@ -36,7 +36,7 @@ public abstract class MixinSectionStashSaveV08 {
             @Local(argsOnly = true) ArchetypeChunk<ChunkStore> chunk,
             @Local int index) {
         var origin = (SectionStashOrigin) section;
-        if (!origin.refixes$hasWritableStash()) return dirty;
+        if (!origin.refixes$hasStash()) return dirty;
 
         var column = section.getChunkColumnReference();
         var sections = column == null || !column.isValid()
@@ -45,7 +45,7 @@ public abstract class MixinSectionStashSaveV08 {
         var holders = sections == null ? null : sections.getSectionHolders();
         int y = section.getY();
         if (holders == null || y < 0 || y >= holders.length || holders[y] == null) {
-            origin.refixes$setWritableStash(false);
+            origin.refixes$setStash(false);
             return dirty;
         }
 
@@ -57,7 +57,7 @@ public abstract class MixinSectionStashSaveV08 {
         if (blocks != null) blocks.markAllBlocksNeedsSaving();
         if (entities != null) refixes$markStashedEntities(entities);
         holders[y] = null;
-        origin.refixes$setWritableStash(false);
+        origin.refixes$setStash(false);
         return true;
     }
 

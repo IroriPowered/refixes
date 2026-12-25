@@ -42,11 +42,9 @@ public abstract class MixinReadOnlySectionStashCopyV08 {
                             target = "com/hypixel/hytale/server/core/universe/world/chunk/section/ChunkSection"),
             require = 1,
             allow = 1)
-    private ChunkSection refixes$rememberWritableStash(ChunkSection section) {
-        ChunkGrid grid = (ChunkGrid) (Object) this;
-        if (grid.getLoader() instanceof IChunkLoader.Cubic
-                && grid.getWorld().getWorldConfig().canSaveChunks()) {
-            ((SectionStashOrigin) section).refixes$setWritableStash(true);
+    private ChunkSection refixes$rememberStash(ChunkSection section) {
+        if (((ChunkGrid) (Object) this).getLoader() instanceof IChunkLoader.Cubic) {
+            ((SectionStashOrigin) section).refixes$setStash(true);
         }
         return section;
     }
@@ -56,7 +54,8 @@ public abstract class MixinReadOnlySectionStashCopyV08 {
             CallbackInfoReturnable<Ref<ChunkStore>> cir,
             @Local ChunkSection section,
             @Local(argsOnly = true, ordinal = 0) boolean newlyGenerated) {
-        if (!newlyGenerated || section == null || !((SectionStashOrigin) section).refixes$hasWritableStash()) return;
+        if (!newlyGenerated || section == null || !((SectionStashOrigin) section).refixes$hasStash()) return;
+        if (!((ChunkGrid) (Object) this).getWorld().getWorldConfig().canSaveChunks()) return;
         var column = section.getChunkColumnReference();
         if (column == null || !column.isValid()) return;
         var sections = column.getStore().getComponent(column, ChunkColumn.getComponentType());

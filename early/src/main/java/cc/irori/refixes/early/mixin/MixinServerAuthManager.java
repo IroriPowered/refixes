@@ -21,6 +21,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import joptsimple.OptionSet;
 import org.spongepowered.asm.mixin.Mixin;
@@ -58,6 +60,12 @@ public abstract class MixinServerAuthManager {
     @Shadow
     private void setExpiryAndScheduleRefresh(Instant expiry) {}
 
+    @Shadow
+    private volatile ScheduledFuture<?> refreshTask;
+
+    @Shadow
+    private void attemptSessionRefresh(int attempt) {}
+
     @Unique
     private static final HytaleLogger refixes$LOGGER = Logs.logger();
 
@@ -89,15 +97,7 @@ public abstract class MixinServerAuthManager {
 
         if (envAccessToken != null || envRefreshToken != null) {
             refixes$LOGGER.atInfo().log("Loading fresh tokens from environment variables");
-            Instant seededExpiry = refixes$seedOAuthTokensImpl();
-            if (seededExpiry != null) {
-                try {
-                    setExpiryAndScheduleRefresh(seededExpiry);
-                    refixes$LOGGER.atInfo().log("Token refresh scheduler started (expires: %s)", seededExpiry);
-                } catch (Exception e) {
-                    refixes$LOGGER.atWarning().withCause(e).log("Failed to schedule token refresh: %s", e.getMessage());
-                }
-            }
+            refixes$seedOAuthTokensImpl();
         } else {
             IAuthCredentialStore.OAuthTokens existingTokens = store != null ? store.getTokens() : null;
             if (existingTokens != null
@@ -109,23 +109,9 @@ public abstract class MixinServerAuthManager {
                 if (accessValid) {
                     refixes$LOGGER.atInfo().log(
                             "Using persisted tokens from credential store (expires: %s)", expiresAt);
-                    try {
-                        setExpiryAndScheduleRefresh(expiresAt);
-                    } catch (Exception e) {
-                        refixes$LOGGER.atWarning().withCause(e).log(
-                                "Failed to schedule token refresh: %s", e.getMessage());
-                    }
                 } else if (existingTokens.refreshToken() != null) {
                     refixes$LOGGER.atInfo().log(
-                            "Access token expired, but refresh token available. Attempting refresh");
-                    if (expiresAt != null) {
-                        try {
-                            setExpiryAndScheduleRefresh(expiresAt);
-                        } catch (Exception e) {
-                            refixes$LOGGER.atWarning().withCause(e).log(
-                                    "Failed to schedule token refresh: %s", e.getMessage());
-                        }
-                    }
+                            "Access token expired, but refresh token available. The next session refresh renews it");
                 } else {
                     refixes$LOGGER.atWarning().log("Stored tokens expired and no refresh token available");
                 }
@@ -155,7 +141,15 @@ public abstract class MixinServerAuthManager {
             refixes$LOGGER.atInfo().log("Profile set from environment: %s (%s)", profile.username, profileUuid);
         }
 
+        refixes$refreshUnscheduledSession();
         ci.cancel();
+    }
+
+    @Unique
+    private void refixes$refreshUnscheduledSession() {
+        if (refreshTask != null && !refreshTask.isDone()) return;
+        refreshTask =
+                HytaleServer.get().getTaskRegistry().schedule(() -> attemptSessionRefresh(1), 1, TimeUnit.SECONDS);
     }
 
     @Inject(method = "initializeCredentialStore", at = @At("TAIL"))
@@ -258,13 +252,13 @@ public abstract class MixinServerAuthManager {
     }
 
     @Unique
-    private Instant refixes$seedOAuthTokensImpl() {
+    private void refixes$seedOAuthTokensImpl() {
         String accessToken = refixes$readToken(RefixesOptions.OAUTH_ACCESS_TOKEN, "HYTALE_SERVER_OAUTH_ACCESS_TOKEN");
         String refreshToken =
                 refixes$readToken(RefixesOptions.OAUTH_REFRESH_TOKEN, "HYTALE_SERVER_OAUTH_REFRESH_TOKEN");
 
         if (accessToken == null && refreshToken == null) {
-            return null;
+            return;
         }
 
         Instant expiresAt = null;
@@ -293,8 +287,6 @@ public abstract class MixinServerAuthManager {
                     refreshToken != null ? "present" : "missing",
                     expiresAt != null ? expiresAt.toString() : "not set");
         }
-
-        return expiresAt;
     }
 
     @Unique
