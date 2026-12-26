@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 import org.joml.Vector3d;
 
@@ -94,8 +95,9 @@ public class IdlePlayerService {
             return;
         }
 
-        long now = System.currentTimeMillis();
-        long timeoutMs = Math.max(30, cfg.getValue(IdlePlayerHandlerConfig.IDLE_TIMEOUT_SECONDS)) * 1000L;
+        long now = System.nanoTime();
+        long timeoutNanos =
+                TimeUnit.SECONDS.toNanos(Math.max(30, cfg.getValue(IdlePlayerHandlerConfig.IDLE_TIMEOUT_SECONDS)));
         double movementThreshold = cfg.getValue(IdlePlayerHandlerConfig.MOVEMENT_THRESHOLD);
 
         for (PlayerRef playerRef : Universe.get().getPlayers()) {
@@ -127,7 +129,7 @@ public class IdlePlayerService {
             state.lastYaw = head.y;
             state.hasLook = true;
 
-            if (!state.wasIdle && now - state.lastActivityMs > timeoutMs) {
+            if (!state.wasIdle && now - state.lastActivityNanos > timeoutNanos) {
                 applyIdleSettings(playerRef, state, cfg);
             }
         }
@@ -381,7 +383,7 @@ public class IdlePlayerService {
     private static final class PlayerIdleState {
         final PlayerRef player;
         Ref<EntityStore> reference;
-        long lastActivityMs = System.currentTimeMillis();
+        long lastActivityNanos = System.nanoTime();
         long activity;
         Vector3d lastPosition;
         float lastPitch;
@@ -415,7 +417,7 @@ public class IdlePlayerService {
         }
 
         void markActivity() {
-            this.lastActivityMs = System.currentTimeMillis();
+            this.lastActivityNanos = System.nanoTime();
             activity++;
             pendingApply = false;
             if (wasIdle) needsRestore = true;

@@ -781,7 +781,7 @@ public final class RadiusOwnershipRegression {
         void queueIdle(IdlePlayerService service) throws Exception {
             call(service, "evaluatePlayers");
             Object state = ((Map<?, ?>) get(service, "playerStates")).get(ref.getUuid());
-            set(state, "lastActivityMs", 0L);
+            set(state, "lastActivityNanos", System.nanoTime() - TimeUnit.DAYS.toNanos(1));
             call(service, "evaluatePlayers");
             require(!queue().isEmpty(), "idle apply was not queued");
         }
