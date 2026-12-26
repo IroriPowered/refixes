@@ -150,7 +150,7 @@ The tables below compare the Refixes 0.10.7 release JAR at its defaults with the
 
 **Summary.**
 - With players online, world thread CPU per tick is 29.5 to 54.3% lower in every scenario. Most of this saving comes from `TickWait`, which sleeps through Hytale's spin wait between ticks.
-- Ticks themselves get slightly longer on worlds that are already loaded. Where the change is resolved, MSPT is 4.9 to 28.7% higher, which is 0.15 to 0.55 ms. The crowds on 0.9.0-pre.2 show up to 18.9% or 0.82 ms more, but those changes are not resolved.
+- Ticks themselves get slightly longer on worlds that are already loaded. Where the change is resolved, MSPT is 4.9 to 28.7% higher, which is 0.15 to 0.55 ms. The crowds of 25 to 100 players on 0.9.0-pre.2 show up to 18.9% or 0.82 ms more, but those changes are not resolved.
 - The real gains are memory and new terrain. In a 5-minute flight over new terrain, MSPT is 11.6% lower on 0.8.3 and 5.7% lower on 0.9.0-pre.2, and the largest heap after GC is about half.
 - In 20-minute flights, Hytale alone ran out of memory in all 4 runs. Refixes finished every run with the heap under 2 GB.
 - Every scenario held 30 TPS with and without Refixes (means of 29.91 to 30.22), so these tests cannot show a TPS gain.
