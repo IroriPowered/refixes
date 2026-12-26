@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -30,9 +31,10 @@ import javax.annotation.Nullable;
 
 public class WatchdogService {
     private static final long ALERT_REPEAT_MS = 60_000L;
+    private static final long CLOCK_ORIGIN = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(1);
     private static final HytaleLogger LOGGER = Logs.logger();
 
-    private final Heartbeats<World> heartbeats = new Heartbeats<>(System::currentTimeMillis);
+    private final Heartbeats<World> heartbeats = new Heartbeats<>(WatchdogService::uptimeMillis);
     private final ThreadDumps dumps = new ThreadDumps(Thread::getAllStackTraces);
     private final AtomicBoolean armed = new AtomicBoolean();
 
@@ -61,12 +63,16 @@ public class WatchdogService {
         plugin.getEventRegistry().register(AllWorldsLoadedEvent.class, event -> arm());
     }
 
+    private static long uptimeMillis() {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - CLOCK_ORIGIN);
+    }
+
     private void arm() {
         if (stopped || !armed.compareAndSet(false, true)) {
             return;
         }
         lastDefaultWorld = Universe.get().getDefaultWorld();
-        heartbeats.defaultResponse = System.currentTimeMillis();
+        heartbeats.defaultResponse = uptimeMillis();
         start();
     }
 
@@ -138,7 +144,7 @@ public class WatchdogService {
         }
         defaultWorldDown = world == null || !world.isAlive();
         long deferral = hytaleReloadMillis(world != null ? world : lastDefaultWorld);
-        long now = System.currentTimeMillis();
+        long now = uptimeMillis();
         Verdict verdict = heartbeats.assess(
                 lastDefaultWorld,
                 defaultWorldDown ? null : world,
@@ -207,7 +213,7 @@ public class WatchdogService {
             return;
         }
 
-        long elapsed = System.currentTimeMillis() - heartbeats.defaultResponse;
+        long elapsed = uptimeMillis() - heartbeats.defaultResponse;
         if (elapsed > WatchdogConfig.get().getValue(WatchdogConfig.THREAD_TIMEOUT_MS)) {
             alert("World " + lastDefaultWorld.getName() + " did not respond for " + (elapsed / 1000) + " seconds.");
         }
@@ -218,7 +224,7 @@ public class WatchdogService {
         if (selection.length == 0) return;
         HytaleServerConfig config = HytaleServer.get().getConfig();
         String defaultWorld = config != null ? config.getDefaults().getWorld() : null;
-        long now = System.currentTimeMillis();
+        long now = uptimeMillis();
         for (World world : Universe.get().getWorlds().values()) {
             if (!world.isStarted() || !stallWatched(world.getName(), selection, defaultWorld)) continue;
             try {
@@ -241,7 +247,7 @@ public class WatchdogService {
 
     private void watchForStalledWorlds() {
         long timeout = WatchdogConfig.get().getValue(WatchdogConfig.THREAD_TIMEOUT_MS);
-        for (var stall : heartbeats.stalled(System.currentTimeMillis(), timeout).entrySet()) {
+        for (var stall : heartbeats.stalled(uptimeMillis(), timeout).entrySet()) {
             World world = stall.getKey();
             if (!world.isAlive() || Universe.get().getWorld(world.getName()) != world) continue;
             String reason = "World " + world.getName() + " did not respond for " + stall.getValue() / 1000
@@ -368,7 +374,7 @@ public class WatchdogService {
     private void alert(String reason, @Nullable Throwable cause, boolean hytaleReloads) throws InterruptedException {
         boolean shutdown =
                 WatchdogRecoveryConfig.get().getValue(WatchdogRecoveryConfig.SHUTDOWN_ON_DEFAULT_WORLD_CRASH);
-        long now = System.currentTimeMillis();
+        long now = uptimeMillis();
         boolean repeat = lastAlertAt != 0 && heartbeats.defaultResponse < lastAlertAt;
         if (repeat && now - lastAlertAt < ALERT_REPEAT_MS && (!shutdown || hytaleReloads)) {
             return;

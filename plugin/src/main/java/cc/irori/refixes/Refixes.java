@@ -71,6 +71,7 @@ import com.hypixel.hytale.sneakythrow.SneakyThrow;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import javax.annotation.Nonnull;
 
 public class Refixes extends JavaPlugin {
@@ -134,6 +135,10 @@ public class Refixes extends JavaPlugin {
                         .join();
                 saved = true;
             }
+        } catch (CompletionException e) {
+            LOGGER.atWarning().log(
+                    "config.json could not be saved. The server continues with the settings already loaded: %s",
+                    e.getCause());
         } finally {
             for (String line : report.lines(saved)) LOGGER.atWarning().log("config.json: %s", line);
         }

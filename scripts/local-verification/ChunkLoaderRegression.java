@@ -22,6 +22,7 @@ import java.util.concurrent.TimeoutException;
 public final class ChunkLoaderRegression {
     public static void main(String[] args) throws Exception {
         lifecycle();
+        unreadableFilesKept();
         callbackShutdown();
         reloadWaitsForOldWriter();
         sectionBackoffPerY();
@@ -143,6 +144,41 @@ public final class ChunkLoaderRegression {
         ChunkLoaderService restarted = service(directory);
         require("readded".equals(restarted.getKeptChunks("first").get(index)), "persisted registration not readable");
         restarted.shutdown(false);
+    }
+
+    private static void unreadableFilesKept() throws Exception {
+        Path directory = Files.createTempDirectory("chunkloader-unreadable");
+        Path files = Files.createDirectories(directory.resolve("chunkloaders"));
+        String valid = "[{\"x\":7,\"z\":8,\"label\":\"kept\",\"sections\":[0]}]";
+        for (String broken : List.of("[{\"x\":7,\"z\":", "", "[null]")) {
+            Files.writeString(files.resolve("edited.json"), broken);
+            Files.writeString(files.resolve("untouched.json"), broken);
+            Files.writeString(files.resolve("valid.json"), valid);
+            ChunkLoaderService service = service(directory);
+            require("kept".equals(service.getKeptChunks("valid").get(ChunkUtil.indexChunk(7, 8))),
+                    "a broken file stopped another world's chunk loaders from loading");
+            service.addChunk(new World("edited"), 1, 1, "first", 0);
+            service.addChunk(new World("edited"), 2, 2, "second", 0);
+            service.addChunk(new World("valid"), 3, 3, "added", 0);
+            service.shutdown(true);
+            List<Path> kept = keptFiles(files);
+            require(kept.size() == 1 && kept.getFirst().getFileName().toString().startsWith("edited.json.broken-"),
+                    "expected one kept copy of the broken file: " + kept);
+            require(Files.readString(kept.getFirst()).equals(broken), "the kept copy changed");
+            require(Files.readString(files.resolve("untouched.json")).equals(broken), "an unedited broken file changed");
+            ChunkLoaderService restarted = service(directory);
+            require(restarted.getKeptChunks("edited").size() == 2, "the new registrations were not saved");
+            require(restarted.getKeptChunks("valid").size() == 2, "a readable world lost registrations");
+            restarted.shutdown(true);
+            Files.delete(kept.getFirst());
+            Files.delete(files.resolve("edited.json"));
+        }
+    }
+
+    private static List<Path> keptFiles(Path files) throws IOException {
+        try (var paths = Files.list(files)) {
+            return paths.filter(path -> path.toString().contains(".broken-")).toList();
+        }
     }
 
     private static void callbackShutdown() throws Exception {

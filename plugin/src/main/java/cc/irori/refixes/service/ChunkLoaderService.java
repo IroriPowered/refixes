@@ -37,6 +37,7 @@ public final class ChunkLoaderService {
     private static final long FLUSH_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
     private final Path dataDir;
     private final Map<String, Map<Long, ChunkData>> keptChunksByWorld = new HashMap<>();
+    private final Set<String> ownedFiles = ConcurrentHashMap.newKeySet();
     private final Map<World, WorldState> worlds = new IdentityHashMap<>();
     private final Map<String, World> currentWorlds = new HashMap<>();
     private final CoalescingPersistence<List<Snapshot>> persistence;
@@ -439,16 +440,27 @@ public final class ChunkLoaderService {
         Files.createDirectories(dataDir);
         Path destination = dataDir.resolve(worldName + ".json");
         if (snapshot.isEmpty()) {
+            keepUnreadable(worldName, destination);
             Files.deleteIfExists(destination);
             return;
         }
         Path temporary = Files.createTempFile(dataDir, "chunkloader-", ".tmp");
         try {
             Files.writeString(temporary, GSON.toJson(snapshot));
+            keepUnreadable(worldName, destination);
             Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temporary);
         }
+    }
+
+    private void keepUnreadable(String worldName, Path file) throws IOException {
+        if (!ownedFiles.contains(worldName) && Files.exists(file)) {
+            Path kept = file.resolveSibling(file.getFileName() + ".broken-" + System.currentTimeMillis());
+            Files.move(file, kept);
+            LOGGER.atWarning().log("Kept the unreadable chunk loader file for world %s as %s", worldName, kept);
+        }
+        ownedFiles.add(worldName);
     }
 
     private record Snapshot(int x, int z, String label, List<Integer> sections) {}
@@ -470,6 +482,7 @@ public final class ChunkLoaderService {
                         chunks.put(ChunkUtil.indexChunk(entry.x, entry.z), entry);
                     }
                     keptChunksByWorld.put(worldName, chunks);
+                    ownedFiles.add(worldName);
                 } catch (Exception e) {
                     LOGGER.atSevere().withCause(e).log("Failed to load chunk loaders from %s", path);
                 }
