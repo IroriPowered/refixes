@@ -5,6 +5,7 @@ import cc.irori.refixes.early.accessor.WorldPauseOwnerAccess;
 import cc.irori.refixes.jfr.RefixesEvents;
 import cc.irori.refixes.util.Early;
 import cc.irori.refixes.util.ServiceLoop;
+import com.hypixel.hytale.builtin.instances.config.InstanceWorldConfig;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
 import java.util.Collections;
@@ -75,7 +76,7 @@ public class IdleWorldPauseService {
             if (excluded.contains(world.getName().toLowerCase(Locale.ROOT))) {
                 continue;
             }
-            if (chunkLoaders != null && chunkLoaders.hasKeptChunks(world.getName())) {
+            if (awaitsRemoval(world) || (chunkLoaders != null && chunkLoaders.hasKeptChunks(world.getName()))) {
                 if (generation != null) resume(world, generation);
                 continue;
             }
@@ -85,7 +86,8 @@ public class IdleWorldPauseService {
                         if (generation != null
                                 && generation == owner
                                 && world.getPlayerCount() == 0
-                                && !world.isPaused()) {
+                                && !world.isPaused()
+                                && !awaitsRemoval(world)) {
                             pause(world, generation);
                             RefixesEvents.action("IdleWorldPause", "paused world '" + world.getName() + "'");
                         }
@@ -94,6 +96,11 @@ public class IdleWorldPauseService {
                 }
             }
         }
+    }
+
+    private static boolean awaitsRemoval(World world) {
+        InstanceWorldConfig instance = InstanceWorldConfig.get(world.getWorldConfig());
+        return instance != null && instance.getRemovalConditions().length != 0;
     }
 
     private void pause(World world, Object generation) {

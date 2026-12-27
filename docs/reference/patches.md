@@ -311,7 +311,7 @@ These switches turn nothing on by themselves. They support the `config.json` fea
 | `PlayerRadius` | `true` | Lets `Runtime.Tuning.PerPlayerHotRadius` and `Runtime.Tuning.IdlePlayerHandler` notice every radius change by another source. Without it, a change to the value Refixes set goes unnoticed. |
 | `ServerViewRadius` | `true` | Lets `Runtime.Tuning.PerPlayerHotRadius.MemoryGuardEnabled` notice every `MaxViewRadius` change by another source. Without it, a change to the value Refixes set goes unnoticed. |
 | `AiTickThrottler` | `true` | Required by `Runtime.Tuning.AiTickThrottler.Enabled` to keep freezes out of saves. |
-| `IdleWorldPause` | `true` | Lets `Runtime.Tuning.IdleWorldPause.Enabled` tell its own pauses from those of other plugins. Without it, a pause by another plugin on a world Refixes already paused is undone by a new chunk loader or when the service stops. |
+| `IdleWorldPause` | `true` | Lets `Runtime.Tuning.IdleWorldPause.Enabled` tell its own pauses from those of other plugins. Without it, a pause by another plugin on a world Refixes already paused is undone by a new chunk loader or removal condition, or when the service stops. |
 | `UnknownBlockCleaner` | `true` | Speeds up `Runtime.Recovery.UnknownBlockCleaner` scans for `ScanContainers` and `ScanFluids`, which also run without it. |
 
 ## Diagnostics

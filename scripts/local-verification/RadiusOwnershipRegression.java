@@ -12,6 +12,7 @@ import cc.irori.refixes.util.HeapPressureMonitor;
 import cc.irori.refixes.util.PlayerRadiusRevisions;
 import cc.irori.refixes.util.ServiceLoop;
 import cc.irori.refixes.util.TpsUtil;
+import com.hypixel.hytale.builtin.instances.config.InstanceWorldConfig;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.server.core.HytaleServer;
 import com.hypixel.hytale.server.core.HytaleServerConfig;
@@ -83,6 +84,7 @@ public final class RadiusOwnershipRegression {
         worldPauseMixedCase();
         worldPauseForeignUnpause();
         worldPauseStopUndoesOnlyOwn();
+        worldPauseRemovalConditions();
         System.out.println("RadiusOwnershipRegression passed (" + (mixins ? "with" : "without") + " ownership Mixins)");
     }
 
@@ -715,6 +717,30 @@ public final class RadiusOwnershipRegression {
         require(foreign.isPaused(), "foreign pause undone on stop");
         Universe.get().getWorlds().remove(own.getName());
         Universe.get().getWorlds().remove(foreign.getName());
+    }
+
+    private static void worldPauseRemovalConditions() throws Exception {
+        World world = addWorld("pause-removal");
+        InstanceWorldConfig instance = new InstanceWorldConfig();
+        world.getWorldConfig().instance = instance;
+        IdleWorldPauseService service = pauseService(null);
+        pauseCheck(service, world);
+        require(world.isPaused(), "empty instance without removal conditions not paused");
+        instance.setRemovalConditions(store -> false);
+        pauseCheck(service, world);
+        require(!world.isPaused(), "paused instance not resumed after it gained a removal condition");
+        pauseCheck(service, world);
+        require(!world.isPaused(), "instance with a removal condition paused");
+        instance.setRemovalConditions();
+        call(service, "execute");
+        instance.setRemovalConditions(store -> false);
+        world.drain();
+        require(!world.isPaused(), "instance paused after it gained a removal condition during the check");
+        world.setPaused(true);
+        pauseCheck(service, world);
+        require(world.isPaused(), "pause by another plugin undone for a removal condition");
+        stopPause(service, world);
+        Universe.get().getWorlds().remove(world.getName());
     }
 
     private static IdleWorldPauseService pauseService(ChunkLoaderService loaders) throws Exception {

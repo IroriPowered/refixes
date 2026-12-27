@@ -109,6 +109,8 @@ def arguments():
         "world-reuse: an asset boot that removes a world with DeleteOnRemove while its stopped thread is held, makes a "
         "world with the same name and checks that the deferred deletion keeps the new folder and its block, run by all "
         "when --assets is given. "
+        "idle-pause: an asset boot that checks that idle worlds are paused and instances with a removal timeout "
+        "are still removed, run by all when --assets is given. "
         "restored: three asset boots that seed a world with a block, fluid and chest item of a test asset pack, then "
         "remove the pack and check that the opt-in unknown block cleaner keeps them while off and removes them while "
         "on, and that the opt-in repulsion switches count work on NPCs given repulsion with /repulsion add, run by "
@@ -117,7 +119,7 @@ def arguments():
         "worksheet: the Hytale changes behind each changed mixin, not part of all. "
         "live: one asset boot that runs /chunk unload on a chunk loader column and leaves a shared instance world "
         "that Hytale already removes to Hytale, not part of all."))
-    parser.add_argument("command", choices=("apply", "regressions", "queue-limits", "backports", "save-concurrency", "save-safety", "world-reuse", "restored", "worksheet", "live", "all"))
+    parser.add_argument("command", choices=("apply", "regressions", "queue-limits", "backports", "save-concurrency", "save-safety", "world-reuse", "idle-pause", "restored", "worksheet", "live", "all"))
     for name in ("java-home", "hyinit-jar", "refixes-jar", "server-jar", "output-dir"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--baseline-server-jar", type=Path, help="pinned server JAR, required by worksheet")
@@ -575,6 +577,41 @@ def world_reuse(ctx):
     if outcome != "pass":
         raise Failure(outcome)
 
+
+def idle_pause(ctx):
+    if ctx.args.assets is None:
+        raise Failure("idle-pause needs --assets")
+    assets = ctx.args.assets.expanduser().resolve()
+    classes = ctx.out / "idle-pause-classes"
+    javac(ctx, "compile-idle-pause", ctx.jars, classes, fixtures(("IdlePauseRegression", "MixinIdlePauseServer")))
+    helper = ctx.out / "idle-pause-verification.jar"
+    probe_jar(classes, helper, "IdlePauseRegression", ["MixinIdlePauseServer"])
+    java = [ctx.java_home / "bin/java", f"-Xmx{ctx.args.server_heap}", "-Xms128m", "-XX:ActiveProcessorCount=2",
+            f"-XX:MaxDirectMemorySize={ctx.args.direct_memory}", "-Djava.awt.headless=true", "-Djoml.nounsafe=true",
+            "--add-opens", "java.base/sun.misc=ALL-UNNAMED", "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "-jar", ctx.hyinit, "--server-jar", ctx.server, "--accept-early-plugins", "--disable-sentry"]
+    runtime = server_dir(ctx, ctx.out / "runtime", helper)
+    config = runtime / "mods" / "IroriPowered_Refixes"
+    config.mkdir(parents=True)
+    (config / "config.json").write_text(json.dumps({"Runtime": {"Tuning": {"IdleWorldPause": {
+        "Enabled": True, "CheckIntervalMs": 1000}}}}) + "\n")
+    run(ctx, "idle-pause", [*java, f"--assets={assets}", "--auth-mode=offline", f"--bind={ctx.args.bind}",
+                            f"--prefab-cache={runtime / 'prefab-cache'}", "--disable-cpb-build",
+                            "--disable-file-watcher"], runtime, boot=True)
+    result = read_json(runtime / "idle-pause-result.json")
+    ctx.phases["idle-pause"]["checks"] = result
+    ctx.save()
+    print(f"[idle-pause] {json.dumps(result)}", flush=True)
+    if not ctx.args.keep_runtime:
+        for name in ("universe", "prefab-cache"):
+            shutil.rmtree(runtime / name, ignore_errors=True)
+    failures = [f"{check}: {result.get(check, result.get('error', 'missing'))}"
+                for check in ("ordinaryPaused", "instanceRemoved", "lateConditionRemoved", "ordinaryKept")
+                if result.get(check) != "pass"]
+    if failures:
+        raise Failure("; ".join(failures))
+
+
 RESTORED_PACK = {
     "manifest.json": {"Group": "LocalVerification", "Name": "RefixesTestPack", "Version": "1.0.0"},
     "Server/Item/Items/Refixes_Test_Block.json": {
@@ -986,7 +1023,7 @@ def live(ctx):
 
 
 COMMANDS = {"apply": apply, "regressions": regressions, "queue-limits": queue_limits,
-            "backports": backports, "save-concurrency": save_concurrency, "world-reuse": world_reuse,
+            "backports": backports, "save-concurrency": save_concurrency, "world-reuse": world_reuse, "idle-pause": idle_pause,
             "save-safety": save_safety, "restored": restored, "worksheet": worksheet,
             "live": live}
 
@@ -1025,7 +1062,7 @@ def main():
             hashes[str(path)] = hashlib.file_digest(stream, "sha256").hexdigest()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     failed = []
-    skipped = ("worksheet", "live") if args.assets else ("worksheet", "live", "backports", "save-concurrency", "world-reuse", "restored")
+    skipped = ("worksheet", "live") if args.assets else ("worksheet", "live", "backports", "save-concurrency", "world-reuse", "idle-pause", "restored")
     skipped += ("save-safety",)
     for command in [name for name in COMMANDS if name not in skipped] if args.command == "all" else (args.command,):
         out = output / command

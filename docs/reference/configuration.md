@@ -211,13 +211,13 @@ It works without Hyinit. With `Mixins.Compatibility.PlayerRadius`, Refixes sees 
 
 ### Idle World Pause
 
-Worlds with loaders stay active when `Runtime.Features.ChunkLoader.Enabled` is `true`. Stopping this service undoes only its own pauses.
+Worlds with loaders stay active when `Runtime.Features.ChunkLoader.Enabled` is `true`. Instances with removal conditions also stay active, so that their timeouts run. Stopping this service undoes only its own pauses.
 
-It works without Hyinit. Without `Mixins.Compatibility.IdleWorldPause`, Refixes remembers which worlds it paused. If another plugin pauses a world that Refixes already paused, a new chunk loader in that world or stopping this service unpauses it.
+It works without Hyinit. Without `Mixins.Compatibility.IdleWorldPause`, Refixes remembers which worlds it paused. If another plugin pauses a world that Refixes already paused, a new chunk loader or removal condition in that world or stopping this service unpauses it.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `Enabled` | `false` | Pauses empty worlds, including the default world and instances. |
+| `Enabled` | `false` | Pauses empty worlds, including the default world and instances without removal conditions. |
 | `CheckIntervalMs` | `10000` | Milliseconds between checks, minimum 1000. |
 | `ExcludedWorlds` | `[]` | Exempt worlds, case-insensitive. |
 
