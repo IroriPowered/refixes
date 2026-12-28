@@ -58,9 +58,9 @@ Edit `mods/IroriPowered_Refixes/config.json`, then [restart the server](/mod/ref
 
 **`AdaptiveChunkStreaming`.** In `Refixes.json`, turn on `Mixins.Tuning.AdaptiveChunkStreaming` and leave `Mixins.Tuning.ChunkStreaming` off. Fixed limits take priority if both are on. Set the five `Early.Adaptive*` values in `config.json` to positive integers with `AdaptiveMinSectionsPerSecond` no higher than `AdaptiveInitialSectionsPerSecond` and the initial rate no higher than `AdaptiveMaxSectionsPerSecond`. `AdaptiveMaxSectionsPerTick` cannot exceed `238609294`. An invalid combination disables adaptive streaming for that start and logs a warning instead of substituting defaults.
 
-**`BackgroundSaveWaitSeconds`.** In RocksDB worlds, a section changed only by lighting, block ticks or random ticks (such as spreading grass) is not saved again until `BackgroundSaveWaitSeconds` (5 by default) have passed since its previous save started. Such a change is therefore written at most about that long after it happens, and it is lost if the server process is killed before then. In kill tests on RocksDB worlds (Refixes 0.10.4, Hytale 0.8.2 and 0.9.0-pre.1.1, 10 trials per case), grass was made to spread in a section that had just been saved, and the server was killed 2 to 20 seconds after the spread began. With the default 5 seconds, a kill after 6, 9 or 12 seconds left most of the grass on disk in every trial, where 15 seconds lost all of it in every trial. A kill after 2 or 4 seconds lost all of it with either setting, and a kill after 20 seconds kept nearly all of it with either setting. Hytale alone does not mark such a section for saving and kept none of the grass in any trial at any tested delay.
+**`BackgroundSaveWaitSeconds`.** In RocksDB worlds, a section changed only by lighting, block ticks or random ticks (such as spreading grass) is not saved again until `BackgroundSaveWaitSeconds` (5 by default) have passed since its previous save started. Such a change is therefore written at most about that long after it happens, and it is lost if the server process is killed before then. A longer wait writes less to disk but loses more after a kill. [Benchmarks](/mod/refixes/benchmarks#backgroundsavewaitseconds) compares 5 with 15 seconds.
 
-The main world of a fresh server uses RocksDB. The wait does not apply to worlds that name the storage `Hytale`, which stock instance and portal worlds do. Older worlds keep the storage their world config names. In a 3-minute flight at view radius 12 on RocksDB, `15` against `5` wrote about 12% less to disk (-11.8% [-13.6, -10.0] on Hytale 0.9.0-pre.1.1, -12.4% [-15.6, -9.2] on 0.8.2, 3 runs per arm, one player, 4 GB heap). Player and plugin edits marked for a normal save bypass this delay. The wait limits when a save starts. It does not guarantee when the data reaches disk.
+The main world of a fresh server uses RocksDB. The wait does not apply to worlds that name the storage `Hytale`, which stock instance and portal worlds do. Older worlds keep the storage their world config names. Player and plugin edits marked for a normal save bypass this delay. The wait limits when a save starts. It does not guarantee when the data reaches disk.
 
 **`ExternalAuthFile`** is plain text with owner-only permissions and is not encrypted. Leave empty to write nothing.
 
@@ -89,7 +89,7 @@ These `Early` settings need `Mixins.Correctness.OutgoingQueueLimits`. Each limit
 | `OutgoingQueueBroadcastWaitMs` | `120000` | Milliseconds an asset broadcast waits per asset for a player's queue to drain. |
 | `OutgoingQueueBroadcastStallMs` | `30000` | Milliseconds a broadcast waits for a player who reads nothing. |
 
-A positive `OutgoingQueueMaxBytes` below `2621453` is raised to `2621453` with `[Refixes] Early.OutgoingQueueMaxBytes=<n> is below one asset part, so 2621453 is used. A smaller limit would disconnect every joining player.` Invalid values stop startup whenever early patches apply, even with this switch off.
+A raised `OutgoingQueueMaxBytes` logs `[Refixes] Early.OutgoingQueueMaxBytes=<n> is below one asset part, so 2621453 is used. A smaller limit would disconnect every joining player.` Invalid values stop startup whenever early patches apply, even with this switch off.
 
 `0` disables the corresponding limit or check. With `OutgoingQueueBroadcastWaitMs` at `0`, an asset pack broadcast does not wait for slow players, and its packets count against their queue limits, so a slow player can be disconnected during a reload. A player who stops reading can delay reloads for others by about the stall time.
 
@@ -194,7 +194,7 @@ Both work without Hyinit. With `Mixins.Compatibility.PlayerRadius` and `Mixins.C
 
 Walking or turning the camera resets the timer. An idle player tracks entities only within the idle view radius. On wake, Refixes restores only the radii nobody else changed while the player was idle. A view radius set by `/player viewradius set` or the client stays.
 
-It works without Hyinit. With `Mixins.Compatibility.PlayerRadius`, Refixes sees every write by another source. Without it, Refixes compares the current value with the idle value it set. A write that sets that same value goes unnoticed, so Refixes restores over it on wake.
+It works without Hyinit. Without `Mixins.Compatibility.PlayerRadius`, a write by another source that sets the idle value goes unnoticed, as with [Per Player Hot Radius](#per-player-hot-radius), so Refixes restores over it on wake.
 
 | Key | Default | Description |
 |-----|---------|-------------|
